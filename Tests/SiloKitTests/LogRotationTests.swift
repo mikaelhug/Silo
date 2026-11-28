@@ -34,4 +34,17 @@ struct LogRotationTests {
         LogRotation.rotate(log)
         #expect(try FileManager.default.contentsOfDirectory(atPath: tmp.url.path).isEmpty)
     }
+
+    /// An open log window watches the current log through its descriptor; it must keep following
+    /// `<game>.log` across a rotation (the file is copied aside and truncated in place, never renamed).
+    @Test func theCurrentLogKeepsItsIdentity() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let log = tmp.url.appendingPathComponent("220.log")
+        try write(log, "launch 1")
+        let before = try FileManager.default.attributesOfItem(atPath: log.path)[.systemFileNumber] as? Int
+        LogRotation.rotate(log)
+        let after = try FileManager.default.attributesOfItem(atPath: log.path)[.systemFileNumber] as? Int
+        #expect(before != nil && before == after)
+        #expect(read(LogRotation.url(for: log, index: 1)) == "launch 1")
+    }
 }
