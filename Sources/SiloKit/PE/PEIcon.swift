@@ -33,6 +33,13 @@ public enum PEIcon {
     /// convert a data-entry RVA back into a file offset.
     private struct Section { let base: Int; let virtualAddress: Int }
 
+    /// Where the resource tree is. **Found the way the Windows loader finds it — through the optional
+    /// header's resource data directory — and not by the section's name.** Measured 2026-09-25 on Resident
+    /// Evil Requiem's `re9.exe` (560 MB, protected): all nineteen section names are scrambled and the
+    /// resources sit in one called `.rdata`, so a lookup for `.rsrc` found nothing and the game's host
+    /// bundle was written with no icon at all (the generic macOS app icon in the Dock and Stage Manager).
+    /// The name is only a convention; the data directory is what the format guarantees. The name lookup is
+    /// kept as a fallback for an image without an optional header.
     private static func resourceSection(_ b: [UInt8]) -> Section? {
         guard b.count > 0x40, b[0] == 0x4D, b[1] == 0x5A else { return nil }   // 'MZ'
         guard let peOff = u32(b, 0x3C).map(Int.init), peOff + 24 <= b.count,
@@ -40,15 +47,34 @@ public enum PEIcon {
         let coff = peOff + 4
         guard let sectionCount = u16(b, coff + 2).map(Int.init),
               let optSize = u16(b, coff + 16).map(Int.init) else { return nil }
-        let table = coff + 20 + optSize
-        for i in 0..<sectionCount {
-            let s = table + i * 40
-            guard s + 40 <= b.count else { return nil }
-            let name = String(bytes: b[s..<s + 8].prefix { $0 != 0 }, encoding: .ascii)
-            if name == ".rsrc", let va = u32(b, s + 12).map(Int.init), let raw = u32(b, s + 20).map(Int.init),
-               raw > 0, raw <= b.count {
-                return Section(base: raw, virtualAddress: va)
+        let optional = coff + 20
+        let table = optional + optSize
+
+        func sections() -> [(name: String?, va: Int, virtualSize: Int, rawSize: Int, raw: Int)] {
+            (0..<sectionCount).compactMap { i in
+                let s = table + i * 40
+                guard s + 40 <= b.count,
+                      let vsize = u32(b, s + 8).map(Int.init), let va = u32(b, s + 12).map(Int.init),
+                      let rsize = u32(b, s + 16).map(Int.init), let raw = u32(b, s + 20).map(Int.init)
+                else { return nil }
+                return (String(bytes: b[s..<s + 8].prefix { $0 != 0 }, encoding: .ascii), va, vsize, rsize, raw)
             }
+        }
+
+        // DataDirectory[2] (resources): at +96 in a PE32 optional header, +112 in PE32+.
+        if optSize >= 2, let magic = u16(b, optional) {
+            let directories = optional + (magic == 0x20B ? 112 : 96)
+            if directories + 3 * 8 <= optional + optSize,
+               let rva = u32(b, directories + 2 * 8).map(Int.init), rva != 0 {
+                for s in sections() where s.va <= rva && rva < s.va + max(s.virtualSize, s.rawSize) {
+                    let base = s.raw + (rva - s.va)
+                    guard s.raw > 0, base < b.count else { break }
+                    return Section(base: base, virtualAddress: rva)
+                }
+            }
+        }
+        for s in sections() where s.name == ".rsrc" && s.raw > 0 && s.raw <= b.count {
+            return Section(base: s.raw, virtualAddress: s.va)
         }
         return nil
     }
@@ -65,9 +91,13 @@ public enum PEIcon {
     /// Walk Type=`type` → Name/ID matching `id` (or the first, if nil) → first Language → the data entry,
     /// returning the image bytes' file offset + size.
     private static func leaf(_ b: [UInt8], _ s: Section, type: UInt32, id: UInt32? = nil) -> Leaf? {
-        guard let typeDir = subdirectory(b, base: s.base, dirOffset: 0, matchingID: type),
-              let nameDir = subdirectory(b, base: s.base, dirOffset: typeDir, matchingID: id),
-              let langDir = subdirectory(b, base: s.base, dirOffset: nameDir, matchingID: nil),
+        // TWO descents, not three. The tree is type → name → language, and the language directory's
+        // entries already point at the data — they are not directories themselves. Asking for a
+        // sub-directory of the language level therefore fails `isDir` and returns nil for every
+        // executable ever passed in, which is exactly what happened: measured on a 55 MB BatmanAK.exe
+        // that a step-by-step reimplementation parses fine, `icoData` returned nil.
+        guard let nameDir = subdirectory(b, base: s.base, dirOffset: 0, matchingID: type),
+              let langDir = subdirectory(b, base: s.base, dirOffset: nameDir, matchingID: id),
               let dataEntry = firstEntry(b, base: s.base, dirOffset: langDir), !dataEntry.isDirectory
         else { return nil }
         // dataEntry points to a DATA_ENTRY: first U32 is the data RVA, second its size.
@@ -121,12 +151,22 @@ public enum PEIcon {
         // Header: reserved(2), type(2), count(2). Then count × GRPICONDIRENTRY (14 bytes).
         guard size >= 6, let count = u16(b, offset + 4).map(Int.init), count > 0 else { return nil }
         var best: GroupEntry?
+        var bestPixels = 0
         var bestBytes: UInt32 = 0
         for i in 0..<count {
             let e = offset + 6 + i * 14
             guard e + 14 <= offset + size, e + 14 <= b.count,
                   let bytesInRes = u32(b, e + 8), let iconID = u16(b, e + 12) else { continue }
-            if best == nil || bytesInRes > bestBytes {
+            // Width and height are ONE byte each, and 0 means 256 — without that a 256×256 would count as
+            // zero pixels and lose to everything.
+            let w = Int(b[e]), h = Int(b[e + 1])
+            let pixels = (w == 0 ? 256 : w) * (h == 0 ? 256 : h)
+            // By pixels, not by weight. Measured on BatmanAK.exe: the 256×256 is PNG-compressed at 25,714
+            // bytes while the 128×128 is an uncompressed bitmap at 67,646 — picking the heaviest picked the
+            // smaller image, and the Dock got half the resolution available. Bytes only break a tie, where
+            // the heavier of two same-sized entries is usually the deeper colour.
+            if best == nil || pixels > bestPixels || (pixels == bestPixels && bytesInRes > bestBytes) {
+                bestPixels = pixels
                 bestBytes = bytesInRes
                 // ICONDIRENTRY shares its first 12 bytes (width…bytesInRes) with GRPICONDIRENTRY.
                 best = GroupEntry(entry12: Array(b[e..<e + 12]), iconID: iconID)

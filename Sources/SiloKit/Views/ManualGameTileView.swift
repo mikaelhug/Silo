@@ -66,13 +66,13 @@ struct ManualGameArtwork: View {
     @ViewState private var icon: NSImage?
 
     var body: some View {
+        // The placeholder draws the controller glyph itself; only when there's no icon, since the icon is
+        // padded rather than full-bleed and the glyph would show underneath it. (A second glyph used to be
+        // drawn in an `else` branch on top of the placeholder's own.)
         ZStack {
-            GameArtworkPlaceholder()
+            GameArtworkPlaceholder(iconFont: .largeTitle, showsGlyph: icon == nil)
             if let icon {
                 Image(nsImage: icon).resizable().aspectRatio(contentMode: .fit).padding(14)
-            } else {
-                Image(systemName: "gamecontroller.fill")
-                    .font(.largeTitle).foregroundStyle(.white.opacity(0.85))
             }
         }
         .task(id: exe) { icon = await ManualIconCache.shared.icon(for: exe) }

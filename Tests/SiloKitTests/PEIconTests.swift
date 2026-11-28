@@ -25,15 +25,52 @@ struct PEIconTests {
         #expect([UInt8](ico.suffix(40)) == image)
     }
 
-    @Test("picks the icon with the most image bytes when several are present")
+    @Test("picks the icon with the most PIXELS, even when a smaller one weighs more")
     func picksLargest() throws {
+        // The real shape of the problem: a 256×256 stored as PNG is far lighter than an uncompressed
+        // 128×128, so choosing by byte count picks the smaller image. Width/height 0 encodes 256.
         let exe = SyntheticPE.build([
-            .init(id: 1, image: [UInt8](repeating: 0xAA, count: 10), width: 16, height: 16, bitCount: 32),
-            .init(id: 2, image: [UInt8](repeating: 0xCC, count: 50), width: 48, height: 48, bitCount: 32),
+            .init(id: 1, image: [UInt8](repeating: 0xAA, count: 200), width: 128, height: 128, bitCount: 32),
+            .init(id: 2, image: [UInt8](repeating: 0xCC, count: 40), width: 0, height: 0, bitCount: 32),
         ])
         let ico = try #require(PEIcon.icoData(fromExecutable: exe))
-        #expect(ico.count == 6 + 16 + 50)                       // the 50-byte icon, not the 10-byte one
-        #expect([UInt8](ico.suffix(50)) == [UInt8](repeating: 0xCC, count: 50))
+        #expect(ico.count == 6 + 16 + 40)                       // the 256×256, though it's the lighter one
+        #expect([UInt8](ico.suffix(40)) == [UInt8](repeating: 0xCC, count: 40))
+    }
+
+    @Test("between two icons of the same size, the heavier (deeper colour) one wins")
+    func breaksTiesByBytes() throws {
+        let exe = SyntheticPE.build([
+            .init(id: 1, image: [UInt8](repeating: 0xAA, count: 20), width: 48, height: 48, bitCount: 8),
+            .init(id: 2, image: [UInt8](repeating: 0xCC, count: 60), width: 48, height: 48, bitCount: 32),
+        ])
+        let ico = try #require(PEIcon.icoData(fromExecutable: exe))
+        #expect([UInt8](ico.suffix(60)) == [UInt8](repeating: 0xCC, count: 60))
+    }
+}
+
+/// Resident Evil Requiem's case (2026-09-25): a protected exe whose resource section is not named `.rsrc`.
+struct PEIconScrambledSectionTests {
+    private let icon = SyntheticPE.Icon(id: 1, image: [UInt8](repeating: 0xAB, count: 40),
+                                        width: 32, height: 32, bitCount: 32)
+
+    /// Found through the resource data directory, whatever the section is called.
+    @Test func findsResourcesInASectionNotNamedRsrc() {
+        let pe = SyntheticPE.build([icon], sectionName: ".rdata", withOptionalHeader: true)
+        #expect(PEIcon.icoData(fromExecutable: pe) != nil)
+    }
+
+    /// Without the data directory there is nothing to follow, and the name is the only clue — so an image
+    /// that has neither yields no icon rather than a guess.
+    @Test func withoutTheDirectoryAScrambledNameYieldsNothing() {
+        let pe = SyntheticPE.build([icon], sectionName: ".rdata", withOptionalHeader: false)
+        #expect(PEIcon.icoData(fromExecutable: pe) == nil)
+    }
+
+    /// The ordinary case must be unchanged, with and without an optional header.
+    @Test func anOrdinaryRsrcSectionStillWorks() {
+        #expect(PEIcon.icoData(fromExecutable: SyntheticPE.build([icon])) != nil)
+        #expect(PEIcon.icoData(fromExecutable: SyntheticPE.build([icon], withOptionalHeader: true)) != nil)
     }
 }
 
@@ -42,9 +79,15 @@ struct PEIconTests {
 private enum SyntheticPE {
     struct Icon { let id: UInt16; let image: [UInt8]; let width: UInt8; let height: UInt8; let bitCount: UInt16 }
 
-    static func build(_ icons: [Icon]) -> Data {
+    /// - Parameters:
+    ///   - sectionName: the resource section's name. `.rsrc` is only a convention — protected executables
+    ///     scramble it (Resident Evil Requiem's `re9.exe` keeps its resources in `.rdata`).
+    ///   - withOptionalHeader: emit a PE32+ optional header whose resource data directory points at the
+    ///     section, which is how the Windows loader — and now `PEIcon` — finds the resources.
+    static func build(_ icons: [Icon], sectionName: String = ".rsrc", withOptionalHeader: Bool = false) -> Data {
         let n = icons.count
-        let sectionBase = 0x80, va = 0x1000
+        let optSize = withOptionalHeader ? 240 : 0              // PE32+ optional header, 16 data directories
+        let sectionBase = withOptionalHeader ? 0x200 : 0x80, va = 0x1000
         let lang: UInt32 = 1033, groupID: UInt32 = 1
 
         // Pass 1: allocate section-relative offsets in layout order.
@@ -53,10 +96,11 @@ private enum SyntheticPE {
         let rootDir = alloc(16 + 2 * 8)
         let type3Dir = alloc(16 + n * 8)
         let type14Dir = alloc(16 + 8)
+        // Three directory levels, as a real PE has: type → name → language, whose entries point at the
+        // data. An earlier version of this fixture allocated a fourth, matching a bug in the parser it was
+        // meant to check — so both agreed and neither worked on a real executable.
         let iconNameDir = (0..<n).map { _ in alloc(16 + 8) }
         let groupNameDir = alloc(16 + 8)
-        let iconLangDir = (0..<n).map { _ in alloc(16 + 8) }
-        let groupLangDir = alloc(16 + 8)
         let iconData = (0..<n).map { _ in alloc(16) }
         let groupData = alloc(16)
         let grpiconDir = alloc(6 + n * 14)
@@ -88,13 +132,14 @@ private enum SyntheticPE {
         entry(type14Dir + 16, id: groupID, child: groupNameDir, isDir: true)
 
         for i in 0..<n {
-            dir(iconNameDir[i], idEntries: 1); entry(iconNameDir[i] + 16, id: lang, child: iconLangDir[i], isDir: true)
-            dir(iconLangDir[i], idEntries: 1); entry(iconLangDir[i] + 16, id: lang, child: iconData[i], isDir: false)
+            // The language level IS the last directory: its entry addresses the data, not another directory.
+            dir(iconNameDir[i], idEntries: 1)
+            entry(iconNameDir[i] + 16, id: lang, child: iconData[i], isDir: false)
             data(iconData[i], at: iconImage[i], size: icons[i].image.count)
             for (j, byte) in icons[i].image.enumerated() { sec[iconImage[i] + j] = byte }
         }
-        dir(groupNameDir, idEntries: 1); entry(groupNameDir + 16, id: lang, child: groupLangDir, isDir: true)
-        dir(groupLangDir, idEntries: 1); entry(groupLangDir + 16, id: lang, child: groupData, isDir: false)
+        dir(groupNameDir, idEntries: 1)
+        entry(groupNameDir + 16, id: lang, child: groupData, isDir: false)
         data(groupData, at: grpiconDir, size: 6 + n * 14)
 
         u16(grpiconDir + 2, 1); u16(grpiconDir + 4, UInt16(n))   // GRPICONDIR: type=1, count=n
@@ -117,9 +162,15 @@ private enum SyntheticPE {
         pu32(0x40, 0x0000_4550)    // 'PE\0\0'
         let coff = 0x44
         pu16(coff + 2, 1)          // NumberOfSections
-        pu16(coff + 16, 0)         // SizeOfOptionalHeader
-        let table = coff + 20
-        for (k, c) in [UInt8](".rsrc".utf8).enumerated() { pe[table + k] = c }
+        pu16(coff + 16, UInt16(optSize))   // SizeOfOptionalHeader
+        if withOptionalHeader {
+            let opt = coff + 20
+            pu16(opt, 0x20B)                          // PE32+
+            pu32(opt + 112 + 2 * 8, UInt32(va))      // DataDirectory[2].VirtualAddress = the resource root
+            pu32(opt + 112 + 2 * 8 + 4, UInt32(sectionSize))
+        }
+        let table = coff + 20 + optSize
+        for (k, c) in [UInt8](sectionName.utf8).prefix(8).enumerated() { pe[table + k] = c }
         pu32(table + 8, UInt32(sectionSize))    // VirtualSize
         pu32(table + 12, UInt32(va))            // VirtualAddress
         pu32(table + 16, UInt32(sectionSize))   // SizeOfRawData
