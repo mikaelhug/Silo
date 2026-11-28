@@ -15,6 +15,8 @@ struct LibraryGridView: View {
     /// required steps doesn't yank the user straight into the library — they click "Done" when ready.
     /// Persisted so it doesn't reappear.
     @AppStorage("onboardingDone") private var onboardingDone = false
+    /// The toolbar filter (All / Steam / Non-Steam), remembered across launches.
+    @AppStorage("libraryKindFilter") private var kindFilter: LibraryKindFilter = .all
     /// "Not Now" on the Rosetta prompt — per app session, so it asks again next launch.
     @ViewState private var rosettaPromptDismissed = false
     /// "Not Now" on the wine-runtime repair prompt — per app session, like the Rosetta prompt.
@@ -23,14 +25,13 @@ struct LibraryGridView: View {
     var body: some View {
         @Bindable var lib = env.gameLibrary
         // Compute the filter+sort ONCE; reused by the subtitle count + the grid.
-        let steamShown = lib.filtered
-        let manualShown = lib.filteredManual
+        let shown = LibraryEntry.merged(steam: lib.filtered, manual: lib.filteredManual, filter: kindFilter)
         let showLibrary = env.setupComplete && onboardingDone
         Group {
             if env.bottlesDisconnected {
                 BottlesDisconnectedView()          // a relocated drive is unplugged — reconnect, not re-setup
             } else if showLibrary {
-                grid(lib, steam: steamShown, manual: manualShown)
+                grid(lib, entries: shown)
             } else {
                 OnboardingView()
             }
@@ -40,6 +41,7 @@ struct LibraryGridView: View {
         // around the buttons) belongs to ITEMS in the same logical grouping.
         .toolbar {
             if showLibrary {
+                ToolbarItem { filterMenu }
                 ToolbarItem {
                     openSteamControl(lib) {
                         Label {
@@ -121,7 +123,7 @@ struct LibraryGridView: View {
         .sheet(item: $detailTarget) { game in
             GameDetailView(game: game, onSettings: { detailTarget = nil; settingsTarget = game })
         }
-        .navigationSubtitle(showLibrary ? subtitle(steamShown.count + manualShown.count) : "")
+        .navigationSubtitle(showLibrary ? subtitle(shown.count) : "")
         .searchable(text: $lib.searchText, placement: .toolbar, prompt: "Search games")
     }
 
@@ -138,6 +140,23 @@ struct LibraryGridView: View {
         "\(count) \(count == 1 ? "game" : "games")"
     }
 
+    /// Which kind of game the grid shows. The icon fills in while a filter other than All is on, so a
+    /// shorter list never looks like games went missing.
+    private var filterMenu: some View {
+        Menu {
+            Picker("Show", selection: $kindFilter) {
+                Text("All").tag(LibraryKindFilter.all)
+                Text("Steam").tag(LibraryKindFilter.steam)
+                Text("Non-Steam").tag(LibraryKindFilter.nonSteam)
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label("Filter", systemImage: kindFilter == .all ? "line.3.horizontal.decrease"
+                                                            : "line.3.horizontal.decrease.circle.fill")
+        }
+        .help("Filter games")
+    }
+
     /// "Open Steam" — opens the bottle's Steam client so the user can browse + install games.
     @ViewBuilder
     private func openSteamControl<L: View>(
@@ -148,7 +167,7 @@ struct LibraryGridView: View {
     private let columns = [GridItem(.adaptive(minimum: 250), spacing: 16)]
 
     @ViewBuilder
-    private func grid(_ lib: GameLibraryViewModel, steam: [SteamApp], manual: [ManualGame]) -> some View {
+    private func grid(_ lib: GameLibraryViewModel, entries: [LibraryEntry]) -> some View {
         VStack(spacing: 0) {
             switch lib.loadState {
             case .notReady:
@@ -171,14 +190,17 @@ struct LibraryGridView: View {
             default:
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 16) {
-                        ForEach(steam) { game in
-                            SteamGameTileView(game: game,
-                                              onSettings: { settingsTarget = game },
-                                              onDetails: { detailTarget = game })
-                        }
-                        ForEach(manual) { game in
-                            ManualGameTileView(game: game,
-                                               onSettings: { manualSettingsTarget = game })
+                        // One alphabetical order for both kinds, not all Steam games then all manual ones.
+                        ForEach(entries) { entry in
+                            switch entry {
+                            case .steam(let game):
+                                SteamGameTileView(game: game,
+                                                  onSettings: { settingsTarget = game },
+                                                  onDetails: { detailTarget = game })
+                            case .manual(let game):
+                                ManualGameTileView(game: game,
+                                                   onSettings: { manualSettingsTarget = game })
+                            }
                         }
                     }
                     .padding()
