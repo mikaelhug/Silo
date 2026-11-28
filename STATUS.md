@@ -3,9 +3,9 @@
 > Updated every iteration. `CLAUDE.md` is the contract; this is the state.
 
 ## Now
-- **🍴 Fork port — Dino0005/Silo (2026-11-28; 638 tests green, no new Swift warnings).** 20 focused commits
+- **🍴 Fork port — Dino0005/Silo (2026-11-28; 638 tests green, no new Swift warnings).** Focused commits
   carry over the fork's worthwhile fixes (SDK declaration, Steam logo + button feedback, wineserver lock
-  probe, external Steam libraries, PEIcon, readiness, d3d12 disable for DXMT/DXVK, DXMT Xcode 27 patch, …).
+  probe, external Steam libraries, PEIcon, readiness, DXMT Xcode 27 patch, …). Shipped as 0.6.0.
   Full adopt/adapt/defer/reject ledger with reasons: **"Fork port ledger"** below. Nothing pushed.
 - **🩹 GPTK overlay no longer replaces wine's `d3d10` (2026-11-28; 585 tests green, no Swift warnings).** Follow-up
   from #9.
@@ -1896,7 +1896,12 @@ GPL-3.0-or-later at `2eccf7e` (2026-11-24). The first pass stopped there; the us
 post-relicense commits too, and their re-gate (below) adds no adoptions. Fork shas are the fork's; the
 upstream commit is in brackets.
 
-### Adopted / adapted (20 commits, `706d66b`…`c727bb6`)
+### Adopted / adapted (`706d66b`…`c727bb6`, then the review fixes `9b67ff5`…`0f3c3dc`)
+
+An independent review of the whole diff before the 0.6.0 release found six defects, all addressed. Play
+failed closed on the inferred sign-in signal, so it now fails open (the a727ef2 lesson). The `d3d12`
+disable was reverted. The web-helper repair left a stale pid behind. Log rotation stranded an open log
+window. Wine Config… lost its disabled state. The readiness probe did I/O on the main actor.
 | Fork change | Verdict | Why / how |
 |---|---|---|
 | 6f2c22c platform-version + vtool guard (+49cc23f ToolbarItems) | adopted [706d66b, cfc99e4] | Binary recorded `sdk 15.0` → macOS 27 drew the pre-Liquid-Glass look. Verified: `sdk 27.2` now. |
@@ -1908,14 +1913,14 @@ upstream commit is in brackets.
 | 2221a9c (+d12b082) fallback monitor off-main, coalesced | adopted [109db04] | 98% CPU main-actor flood on chatty logs. |
 | a5a4140 (rest) GPTK default + staging-dir filter | adopted [667566a] | Deleted GPTK stayed "ready"; `.gptk-import-*` listed as an install. |
 | 7c0a2da-style test hardening | adapted [4530052] | DX8 control case polled instead of a fixed 200 ms beat (flaked under load). |
-| ca2cf2a keep last 5 launch logs | adopted [8ebf8c5] | Backend report skips rotated logs. |
+| ca2cf2a keep last 5 launch logs | adapted [8ebf8c5, 3a94abf] | Backend report skips rotated logs; rotation copies the current log, so an open log window keeps following. |
 | 9314f46 + daaadd6 strip inherited DYLD_LIBRARY_PATH / CA debug vars | adapted [0981027] | Inherited-only denylist, so `EnvFlags.extra` still wins. |
-| 2f00796, 05864d2, ae339af, b1869d8 Steam readiness | adapted [24582a0] | Rename-blind kqueue, elapsed-time failsafe, stale pid. Adapted: Play waits for sign-in only while Steam is visibly busy and **fails open** (the a727ef2 lesson: never gate Play on an inferred signal); Open Steam waits for the process only; 300 s ceiling, 35 s idle window. ⚠️ `ActiveUser` semantics need on-device proof (offline mode). |
+| 2f00796, 05864d2, ae339af, b1869d8 Steam readiness | adapted [24582a0, 9b67ff5, 0f3c3dc] | Rename-blind kqueue, elapsed-time failsafe, stale pid. Adapted: Play waits for sign-in only while Steam is visibly busy and **fails open** (the a727ef2 lesson: never gate Play on an inferred signal); Open Steam waits for the process only; 300 s ceiling, 35 s idle window. ⚠️ `ActiveUser` semantics need on-device proof (offline mode). |
 | a33bd3d warm-up force-quit fallback | adopted [3d1d33c] | Re-exec'd client survived a timed-out warm-up. |
 | ff2821d (patch only) DXMT 0001 Xcode 27 atomic_fetch_add + apply loop | adopted [fecab93] | Next DXMT CI build on xcode-27 would fail. Applies to v0.72 (checked); compile is CI-only. |
 | 3aab656 release.yml dispatches pages.yml | adopted [c2e2db1] | Download counter showed the previous version. |
-| 658d883 + 7ea4c2f DXMT clone gets D3DMetal's d3d12 | adapted [92694e4] | Same crash fixed differently: DXMT + DXVK override sets disable `d3d12,d3d12core` (covers DXVK on the base too, no file juggling). ⚠️ needs an on-device D3D12-probing title. |
-| b563281 Game Controllers (joy.cpl) | adapted [a9e4432] | Manual bottles had no way to reach it; MF variant dropped. |
+| 658d883 + 7ea4c2f DXMT clone gets D3DMetal's d3d12 | **deferred** (92694e4, reverted in d25b362) | Disabling `d3d12,d3d12core` for DXMT/DXVK was tried; review found it stops a game that HARD-imports d3d12 next to d3d11 from loading at all. Needs a per-game rule or wine's d3d12 restored into the variant, plus an on-device check. |
+| b563281 Game Controllers (joy.cpl) | adapted [a9e4432, efa6813] | Manual bottles had no way to reach it; MF variant dropped. |
 | cba3f53 update badge | adapted [329fa12] | Badge only; the subtitle already shows the version. |
 | 363afc7 + 2e7d1a7 Steam header art on disk + header_image fallback | adapted [4569e5e] | Offline blank tiles; 404 `header.jpg`. Header only, no portrait covers. |
 | 5c450f1 (Classic no-crop only) | adapted [8370c68] | 92 pt band cropped titles; box keeps 460:215. |

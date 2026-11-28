@@ -241,11 +241,12 @@ exist, so no fakedll placeholder is ever created for either name and the `=b` ov
 bind** (the same trap `installDXMTPrefixLoaders` documents for `winemetal`; CrossOver's bottles carry 1 KB
 stubs for both). Because those files then persist in the SHARED prefix, the coherence rule extends to them:
 GPTK claims `nvapi64,nvngx=b`, DXMT and DXVK **disable** them (`=`). GPTK is 64-bit only, so `system32` only.
-**DXMT and DXVK also disable `d3d12,d3d12core`** (2026-11-28). The GPTK overlay writes D3DMetal's d3d12 into
-the BASE `lib/wine` in place, DXVK runs on that base, and the DXMT clone is copied from it. Left to wine's
-load order, a game that PROBES D3D12 (Unreal `LoadLibrary`s it to pick a renderer) loaded D3DMetal's d3d12
-against a non-D3DMetal `dxgi` and crashed. Disabled, the probe fails and the game falls back to D3D11, the
-same rule `ProcessRouting` applies to a routed helper.
+**Known open issue (not yet fixed):** the GPTK overlay writes D3DMetal's `d3d12`/`d3d12core` into the BASE
+`lib/wine` in place, DXVK runs on that base, and the DXMT clone is copied from it, so neither override set
+names `d3d12`. A DXMT/DXVK game that PROBES D3D12 may load D3DMetal's d3d12 against a non-D3DMetal `dxgi` and
+crash (measured by the Dino0005/Silo fork on DXMT). Simply disabling `d3d12` there was tried and reverted
+(2026-11-28): it would stop a game that HARD-imports d3d12 next to d3d11 from loading at all. The fix needs a
+per-game rule or wine's own d3d12 restored into the variant, plus an on-device check.
 
 **`EnvFlags.metalBackend` (`MetalBackendChoice = .auto | .metal4 | .metal3` → `D3DM_MTL4`)** picks which
 renderer D3DMetal's **DirectX 12** path translates through. GPTK 4.0b1 shipped Metal 4 as opt-in (`=1`);
