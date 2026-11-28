@@ -20,12 +20,7 @@ struct SteamGameTileView: View {
             onPlay: { Task { await lib.play(game) } },
             onTap: onDetails
         ) {
-            AsyncImage(url: game.headerArtURL) { phase in
-                switch phase {
-                case .success(let image): image.resizable().aspectRatio(contentMode: .fill)
-                default: GameArtworkPlaceholder()
-                }
-            }
+            SteamHeaderArt(game: game)
         } subtitle: {
             if let size = lib.sizeString(game) {
                 Text(size).font(.caption).foregroundStyle(.secondary)
@@ -63,5 +58,38 @@ struct SteamGameTileView: View {
         }
         Divider()
         Button("Uninstall…", role: .destructive) { confirmingUninstall = true }
+    }
+}
+
+/// A Steam tile's header art: the copy on disk at once (so the library draws offline), fetched only when
+/// missing — the guessed CDN `header.jpg`, else the store API's `header_image` (`SteamArtworkStore`).
+struct SteamHeaderArt: View {
+    @Environment(AppEnvironment.self) private var env
+    let game: SteamApp
+    @ViewState private var artwork: NSImage?
+
+    var body: some View {
+        ZStack {
+            GameArtworkPlaceholder()
+            if let artwork {
+                Image(nsImage: artwork).resizable().aspectRatio(contentMode: .fill)
+            }
+        }
+        .task(id: game.appID) { await load() }
+    }
+
+    private func load() async {
+        let store = SteamArtworkStore(dir: env.paths.artworkDir)
+        let appID = game.appID, guessed = game.headerArtURL, steamStore = env.steamStore
+        // Disk + network off the main actor; only the decoded image comes back to it.
+        let data = await Task.detached { () -> Data? in
+            let file = if let cached = store.cached(appID: appID) {
+                cached
+            } else {
+                await store.refresh(appID: appID, guessed: guessed, store: steamStore)
+            }
+            return file.flatMap { try? Data(contentsOf: $0) }
+        }.value
+        if let data, let image = NSImage(data: data) { artwork = image }
     }
 }

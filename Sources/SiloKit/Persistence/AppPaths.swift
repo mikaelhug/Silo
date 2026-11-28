@@ -25,6 +25,8 @@ public struct AppPaths: Sendable, Hashable {
 
     public var runtimesDir: URL { supportDir.appendingPathComponent("Runtimes", isDirectory: true) }
     public var logsDir: URL { supportDir.appendingPathComponent("Logs", isDirectory: true) }
+    /// Steam tile artwork cached per app ID (`SteamArtworkStore`) — a cache the app may empty at no loss.
+    public var artworkDir: URL { supportDir.appendingPathComponent("Artwork", isDirectory: true) }
     public var configFile: URL { supportDir.appendingPathComponent("config.json") }
     /// Scratch dir for downloaded app-update archives (the inline updater stages the `.zip` here).
     public var updatesDir: URL { supportDir.appendingPathComponent("Updates", isDirectory: true) }
