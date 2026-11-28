@@ -158,11 +158,12 @@ public final class GameLibraryViewModel {
 
     /// Show a transient status line, then auto-clear it after `statusVisibleDuration`. Each call cancels the
     /// previous message's dismissal, so a fresh status resets the timer and a stale timer can never clear a
-    /// newer message. Passing nil clears immediately.
-    private func setStatus(_ message: String?) {
+    /// newer message. Passing nil clears immediately. `sticky`: a "…in progress" message, replaced by
+    /// whatever reports the outcome rather than by a timer — a slow Steam start can outlast any fixed duration.
+    func setStatus(_ message: String?, sticky: Bool = false) {
         statusDismissal?.cancel()
         statusMessage = message
-        guard message != nil else { statusDismissal = nil; return }
+        guard message != nil, !sticky else { statusDismissal = nil; return }
         let duration = statusVisibleDuration
         statusDismissal = Task { [weak self] in
             try? await Task.sleep(for: duration)
@@ -212,8 +213,24 @@ public final class GameLibraryViewModel {
     /// Open the bottle's Steam so the user can browse + install games.
     public func openSteam() async {
         if launchBlockedByBottles() { return }
-        await session.ensureRunning()
+        // Always say what the click did: silently, a click on a slow start (or on a Steam already up) can't
+        // be told from a missed one. The toolbar spinner (`isSteamLaunching`) is the same signal at the button.
+        if session.isRunning {
+            setStatus("Steam is already open.")
+            try? await session.sendURL("steam://open/main")   // bring its window to the front
+            return
+        }
+        setStatus("Starting Steam…", sticky: true)
+        if await session.ensureRunning() {
+            setStatus("Steam is open.")
+        } else {
+            setStatus("Couldn't start Steam: \(session.launchError ?? "unknown error")")
+        }
     }
+
+    /// Whether the bottle's Steam is being brought up — the Library's Steam button shows a spinner (and
+    /// ignores further clicks) meanwhile. A Play that starts the client counts too: it's the same wait.
+    public var isSteamLaunching: Bool { session.isLaunching }
 
     /// Ask the bottle's Steam to uninstall the game, then refresh. (Steam itself declines to uninstall a
     /// title that's running, so no separate guard is needed now that Silo doesn't track game PIDs.)
@@ -275,6 +292,11 @@ public final class GameLibraryViewModel {
             }.value
             // Steamworks IPC is prefix-scoped: the client must be up + logged in first. If it can't start,
             // surface why rather than launching against a dead Steam (which fails SteamAPI_Init silently).
+            // Say so while it comes up: a cold start takes tens of seconds, and an empty status bar reads as
+            // "Silo is doing nothing". Every path below replaces this message with the outcome.
+            if !session.isRunning || session.isLaunching {
+                setStatus("Starting Steam for \(game.name)…", sticky: true)
+            }
             guard await session.ensureRunning() else {
                 let why = session.launchError.map { ": \($0)" } ?? ""
                 setStatus("\(game.name) needs Steam, which couldn't start\(why).")

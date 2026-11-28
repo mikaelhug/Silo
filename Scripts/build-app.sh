@@ -50,12 +50,18 @@ sed -e "s/\${VERSION}/$VERSION/g" -e "s/\${BUILD}/$BUILD/g" \
 
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
-# SwiftPM resource bundles (SiloKit has none today; copy any that appear later).
+# SwiftPM resource bundles (SiloKit's carries the toolbar's Steam logo).
 shopt -s nullglob
 for bundle in ".build/$CONFIG"/*.bundle; do
     cp -R "$bundle" "$APP/Contents/Resources/"
 done
 shopt -u nullglob
+# The app doesn't crash without it (SteamIcon falls back to an SF Symbol), so a packaging slip would ship
+# silently — fail here instead.
+if ! find "$APP/Contents/Resources/Silo_SiloKit.bundle" -name steam.pdf 2>/dev/null | grep -q .; then
+    echo "!! Silo_SiloKit.bundle with steam.pdf is missing from $APP/Contents/Resources" >&2
+    exit 1
+fi
 
 [ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 

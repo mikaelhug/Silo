@@ -4,6 +4,7 @@ import SwiftUI
 /// backend Silo resolves per game) plus any manual non-Steam `.exe` games, or the first-run onboarding
 /// until Wine + GPTK + the Steam bottle are ready.
 struct LibraryGridView: View {
+    private static let steamIconSize: CGFloat = 19
     @Environment(AppEnvironment.self) private var env
     @Environment(\.openSettings) private var openSettings
     @ViewState private var settingsTarget: SteamApp?
@@ -35,20 +36,57 @@ struct LibraryGridView: View {
             }
         }
         .navigationTitle("Library")
+        // Each control is a ToolbarItem rather than a bare view: the shared glass background (the capsule
+        // around the buttons) belongs to ITEMS in the same logical grouping.
         .toolbar {
             if showLibrary {
-                openSteamControl(lib) { Label("Open Steam", systemImage: "cart") }
-                    .help("Open a Steam bottle to browse and install games")
-                Button { showAddGame = true } label: { Label("Add Game", systemImage: "plus") }
-                    .help("Add a non-Steam .exe game")
-                Button { Task { await lib.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                ToolbarItem {
+                    openSteamControl(lib) {
+                        Label {
+                            Text("Open Steam")
+                        } icon: {
+                            // While Steam starts the logo becomes a spinner, so the click visibly took.
+                            if lib.isSteamLaunching {
+                                ProgressView().controlSize(.small)
+                                    .frame(width: Self.steamIconSize, height: Self.steamIconSize)
+                            } else {
+                                SteamIcon.image
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .antialiased(true)
+                                    .scaledToFit()
+                                    // 19 pt, not 16: the logo's disc has almost no margin, so it reads
+                                    // the size of the SF Symbols beside it only a little larger.
+                                    .frame(width: Self.steamIconSize, height: Self.steamIconSize)
+                            }
+                        }
+                    }
+                    .disabled(lib.isSteamLaunching)   // a second click while it starts would do nothing
+                    .help(lib.isSteamLaunching ? "Starting Steam…"
+                          : "Open a Steam bottle to browse and install games")
+                }
+                ToolbarItem {
+                    Button { showAddGame = true } label: { Label("Add Game", systemImage: "plus") }
+                        .help("Add a non-Steam .exe game")
+                }
+                ToolbarItem {
+                    Button { Task { await lib.refresh() } } label: {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                    }
+                }
             } else if env.setupComplete {
                 // Required steps done — let the user finish on their terms.
-                Button { onboardingDone = true } label: { Label("Done", systemImage: "checkmark.circle.fill") }
+                ToolbarItem {
+                    Button { onboardingDone = true } label: {
+                        Label("Done", systemImage: "checkmark.circle.fill")
+                    }
                     .buttonStyle(.borderedProminent).tint(.green)
                     .help("Finish setup and go to your library")
+                }
             }
-            Button { openSettings() } label: { Label("Settings", systemImage: "gearshape") }
+            ToolbarItem {
+                Button { openSettings() } label: { Label("Settings", systemImage: "gearshape") }
+            }
         }
         // A set-up library on a Mac without Rosetta (onboarding has its own step): every launch would fail.
         .alert("Rosetta 2 is required", isPresented: Binding(
