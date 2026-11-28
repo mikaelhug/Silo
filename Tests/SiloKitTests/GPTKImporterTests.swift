@@ -266,4 +266,18 @@ struct GPTKImporterTests {
         // The outer mount is still detached on failure.
         #expect(fake.invocations.filter { $0.arguments.contains("detach") }.count == 1)
     }
+
+    @Test("installed() excludes a crash-leftover import staging tree (dot-prefixed)")
+    func installedExcludesStagingTree() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        try tmp.write("Silo/Runtimes/GPTK-4.0/lib/wine/x86_64-windows/d3d11.dll", "x")
+        try tmp.makeDir("Silo/Runtimes/GPTK-4.0/lib/external/D3DMetal.framework")
+        // `importGPTK` stages into `.gptk-import-<uuid>`; a crash mid-copy leaves a tree that satisfies the
+        // GPTK predicate exactly (overlay layout, no wine binary).
+        try tmp.write("Silo/Runtimes/.gptk-import-DEADBEEF/lib/wine/x86_64-windows/d3d11.dll", "x")
+        try tmp.makeDir("Silo/Runtimes/.gptk-import-DEADBEEF/lib/external/D3DMetal.framework")
+        let paths = AppPaths(supportDir: tmp.url.appendingPathComponent("Silo"))
+        let importer = GPTKImporter(runner: FakeProcessRunner(), paths: paths)
+        #expect(importer.installed().map(\.name) == ["GPTK-4.0"])
+    }
 }

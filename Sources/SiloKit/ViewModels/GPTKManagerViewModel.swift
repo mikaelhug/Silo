@@ -23,9 +23,12 @@ public final class GPTKManagerViewModel {
 
     public func refresh() {
         installs = importer.installed()
-        // Drop a stale default if its install was removed out from under us.
+        // Drop a stale default if its install was removed out from under us — and TELL the owner, so the
+        // persisted GPTK lib dir is cleared with it (as `RuntimeViewModel.refresh` does). Clearing
+        // `defaultName` alone left the backend config pointing at a deleted lib dir, `gptkReady` true.
         if let name = defaultName, !installs.contains(where: { $0.name == name }) {
             defaultName = nil
+            onDefaultRemoved?()
         }
     }
 

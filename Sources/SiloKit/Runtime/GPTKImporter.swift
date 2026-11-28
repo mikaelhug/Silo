@@ -54,6 +54,10 @@ public struct GPTKImporter: Sendable {
         guard let dirs = try? fileManager.contentsOfDirectory(
             at: paths.runtimesDir, includingPropertiesForKeys: [.isDirectoryKey]) else { return [] }
         return dirs.compactMap { dir in
+            // `importGPTK` stages into `.gptk-import-<uuid>` in THIS dir and publishes with an atomic rename,
+            // so a crash mid-copy leaves a partial tree that matches the predicate below exactly (overlay
+            // layout, no wine binary) and was listed — and selectable as Default — as a real install.
+            guard !dir.lastPathComponent.hasPrefix(".") else { return nil }
             let libDir = dir.appendingPathComponent("lib/wine/x86_64-windows", isDirectory: true)
             let framework = dir.appendingPathComponent("lib/external/D3DMetal.framework", isDirectory: true)
             guard fileManager.fileExists(atPath: libDir.path),
