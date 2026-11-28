@@ -115,4 +115,17 @@ struct BackendChooserTests {
         #expect(BackendChooser.choose(.auto, is32Bit: false, profile: D3DProfile()) == .gptk)
         #expect(BackendChooser.choose(.auto, is32Bit: true, profile: D3DProfile()) == .dxmt)
     }
+
+    @Test("d3d12 is disabled under DXMT/DXVK only for a game that provably doesn't hard-import it")
+    func disablesD3D12Rule() {
+        let d3d11 = D3DProfile(usesD3D1x: true, usesD3D11: true)
+        let d3d12 = D3DProfile(usesD3D1x: true, usesD3D11: true, usesD3D12: true)
+        let unknown = D3DProfile()
+        #expect(d3d11.disablesD3D12(under: .dxmt))
+        #expect(d3d11.disablesD3D12(under: .dxvk))
+        #expect(!d3d11.disablesD3D12(under: .gptk))       // GPTK translates DX12
+        #expect(!d3d12.disablesD3D12(under: .dxmt))      // a hard import must still resolve, or the PE won't load
+        #expect(!d3d12.disablesD3D12(under: .dxvk))
+        #expect(!unknown.disablesD3D12(under: .dxmt))    // nothing known: fail open, as before
+    }
 }

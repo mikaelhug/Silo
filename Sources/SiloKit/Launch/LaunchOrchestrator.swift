@@ -91,7 +91,8 @@ public struct LaunchOrchestrator: Sendable {
         virtualDesktop: Bool = false,
         desktopGeometry: String? = nil,
         coResidentWithSteamClient: Bool = true,
-        routeD3D10Helpers: Bool = false
+        routeD3D10Helpers: Bool = false,
+        disableD3D12: Bool = false
     ) throws -> LaunchPlan {
         guard let wine = wine ?? backend.wineBinaryPath else {
             throw LaunchError.wineNotConfigured
@@ -159,6 +160,10 @@ public struct LaunchOrchestrator: Sendable {
             // (dyld picks it by NAME, so its dir goes on the fallback path — after D3DMetal's lib/external,
             // which carries no libMoltenVK, and ahead of wine's own bundled libs).
             var backendOverrides = DllOverrideList(parsing: graphics.dllOverrides)
+            // A DXMT/DXVK launch of a game that only PROBES D3D12 — see `D3DProfile.disablesD3D12(under:)`.
+            if disableD3D12, graphics != .gptk {
+                backendOverrides.entries += ["d3d12", "d3d12core"].map { .init(module: $0, mode: "") }
+            }
             if routeD3D10Helpers, !graphics.supportsD3D10, let dxvkLib = backend.libDir(for: .dxvk) {
                 backendOverrides = backendOverrides.wildcarding(ProcessRouting.routedModules)
                 let leading = graphics.overlaysExternalFramework ? ["\(wine.wineRuntimeExternalDir.path)"] : []
@@ -248,7 +253,7 @@ public struct LaunchOrchestrator: Sendable {
     public func launchInBottle(
         app: SteamApp, config: GameConfig, backend: BackendConfig,
         graphics: GraphicsBackend, wine: URL? = nil, prefix: URL, logURL: URL,
-        gameExe: URL? = nil, desktopGeometry: String? = nil
+        gameExe: URL? = nil, desktopGeometry: String? = nil, profile: D3DProfile? = nil
     ) async throws -> Int32 {
         guard let launchWine = wine ?? backend.wineBinaryPath else { throw LaunchError.wineNotConfigured }
         // Reuse the exe the caller already resolved (the VM resolves it once to pick the backend), else
@@ -273,7 +278,8 @@ public struct LaunchOrchestrator: Sendable {
                 virtualDesktop: GraphicsFallback.requestedUnavailableDisplayMode(priorLog),
                 desktopGeometry: desktopGeometry,
                 coResidentWithSteamClient: true,   // the shared Steam bottle — msync is mandatory here
-                routeD3D10Helpers: routing)
+                routeD3D10Helpers: routing,
+                disableD3D12: profile?.disablesD3D12(under: graphics) ?? false)
         }
         let routed = await routeD3D10Helpers(
             backend: backend, graphics: graphics, wine: launchWine, prefix: prefix,
@@ -290,7 +296,7 @@ public struct LaunchOrchestrator: Sendable {
     public func launchManualGame(
         _ game: ManualGame, backend: BackendConfig,
         graphics: GraphicsBackend, wine: URL? = nil, prefix: URL, logURL: URL,
-        desktopGeometry: String? = nil
+        desktopGeometry: String? = nil, profile: D3DProfile? = nil
     ) async throws -> Int32 {
         guard let launchWine = wine ?? backend.wineBinaryPath else { throw LaunchError.wineNotConfigured }
         guard FileManager.default.fileExists(atPath: game.executablePath.path) else {
@@ -305,7 +311,8 @@ public struct LaunchOrchestrator: Sendable {
                 logURL: logURL, desktopGeometry: desktopGeometry,
                 // Its OWN isolated prefix — no Steam client, no shared wineserver, so the Sync picker stands.
                 coResidentWithSteamClient: false,
-                routeD3D10Helpers: routing)
+                routeD3D10Helpers: routing,
+                disableD3D12: profile?.disablesD3D12(under: graphics) ?? false)
         }
         // A standalone Rockstar Games Launcher install is a manual game too — same routing.
         let routed = await routeD3D10Helpers(

@@ -180,6 +180,34 @@ struct MakePlanTests {
         #expect(plan.environment["DYLD_FALLBACK_LIBRARY_PATH"]?.contains("/silo-bundled") == true)
     }
 
+    /// A DXMT/DXVK game that only PROBES D3D12 gets it disabled (it would otherwise load the D3DMetal d3d12
+    /// the GPTK overlay left in the runtime); GPTK never does, and a user's own override still wins.
+    @Test("disableD3D12 disables d3d12/d3d12core for DXMT and DXVK only; the user's override wins")
+    func disableD3D12Plan() throws {
+        func overrides(_ graphics: GraphicsBackend, extra: [String: String] = [:]) throws -> DllOverrideList {
+            var cfg = GameConfig(appID: 220)
+            cfg.envFlags.extra = extra
+            var b = backend()
+            b.dxmtLibDirPath = URL(fileURLWithPath: "/d/lib/wine/x86_64-windows")
+            b.dxvkLibDirPath = URL(fileURLWithPath: "/x/lib/wine/x86_64-windows")
+            let plan = try LaunchOrchestrator.makePlan(
+                config: cfg, backend: b, graphics: graphics, gameExe: gameExe, prefix: prefix, logURL: log,
+                disableD3D12: true)
+            return DllOverrideList(parsing: plan.environment["WINEDLLOVERRIDES"])
+        }
+        func mode(_ list: DllOverrideList, _ module: String) -> String? {
+            list.entries.last { $0.key == module }?.mode
+        }
+        for graphics in [GraphicsBackend.dxmt, .dxvk] {
+            let list = try overrides(graphics)
+            #expect(mode(list, "d3d12") == "", "\(graphics)")
+            #expect(mode(list, "d3d12core") == "", "\(graphics)")
+            #expect(mode(list, "d3d11") != nil && mode(list, "d3d11") != "", "\(graphics)")   // its own set stays
+        }
+        #expect(mode(try overrides(.gptk), "d3d12") != "")                  // GPTK translates DX12: never disabled
+        #expect(mode(try overrides(.dxmt, extra: ["WINEDLLOVERRIDES": "d3d12=n"]), "d3d12") == "n")
+    }
+
     @Test("DXVK plan: d3d9/10/11 native overrides + its OWN MoltenVK leading the DYLD path, no lib/external")
     func dxvkPlan() throws {
         let cfg = GameConfig(appID: 220)

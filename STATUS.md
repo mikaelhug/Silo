@@ -9,8 +9,9 @@
   linking against the real SDK, and the DXMT Xcode 27 patch.
   - ⚠️ **Not yet verified on-device** (this box has no Silo runtime/bottle): Steam start-up + sign-in incl.
     offline mode (`ActiveUser`), the new library UI, the Steam logo rendering.
-  - **Open:** DXMT/DXVK games that PROBE D3D12 load D3DMetal's d3d12 (see CLAUDE.md, "Known open issue");
-    the runtime build pipeline without x86_64 Homebrew is being ported on its own branch.
+  - **Since 0.6.0 (unreleased):** DXMT/DXVK disable `d3d12` per game when the scan proves no hard import
+    (fixes the D3D12-probe crash; ⚠️ needs an on-device check with a D3D12-probing title on DXMT).
+  - **Open:** the runtime build pipeline without x86_64 Homebrew is being ported on its own branch.
 - **🩹 GPTK overlay no longer replaces wine's `d3d10` (2026-11-28; 585 tests green, no Swift warnings).** Follow-up
   from #9.
   - **Defect:** `overlayGPTK` copied GPTK's 2-export stub `d3d10.dll` (+ its `d3d10.so` → libd3dshared) over

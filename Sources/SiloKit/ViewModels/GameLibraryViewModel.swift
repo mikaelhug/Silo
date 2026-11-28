@@ -327,7 +327,8 @@ public final class GameLibraryViewModel {
                 gameExe: exe,
                 // Resolved HERE because this is the main actor: `NSScreen` can't be reached from the
                 // orchestrator (a nonisolated struct), and `makePlan` stays pure by taking the string.
-                desktopGeometry: DesktopGeometry.mainScreen())
+                desktopGeometry: DesktopGeometry.mainScreen(),
+                profile: profile)
             do {
                 _ = try await configStore.updateGame(appID: game.appID) { $0.lastPlayed = Date() }
                 setStatus("Launched \(game.name).")
@@ -512,7 +513,7 @@ public final class GameLibraryViewModel {
             try await orchestrator.launchManualGame(
                 game, backend: backend, graphics: context.graphics,
                 wine: context.wineBinary, prefix: context.prefix, logURL: paths.manualLog(game.id),
-                desktopGeometry: DesktopGeometry.mainScreen())
+                desktopGeometry: DesktopGeometry.mainScreen(), profile: profile)
             do {
                 _ = try await configStore.updateManualGame(id: game.id) { $0.lastPlayed = Date() }
                 setStatus("Launched \(game.name).")
