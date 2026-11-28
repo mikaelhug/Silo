@@ -169,6 +169,13 @@ jobs:
           # Keep .git so meson stamps the version from the tag (vcs_tag → version.h).
           git clone --depth 1 --branch "$DXMT_VER" --recurse-submodules --shallow-submodules \
             "https://github.com/${DXMT_REPO}.git" "$RUNNER_TEMP/dxmt"
+          # Silo's backports on top of the tag — same loop as Scripts/build-dxmt.sh, each required to apply.
+          for p in "$GITHUB_WORKSPACE"/Scripts/dxmt-patches/*.patch; do
+            [ -e "$p" ] || break
+            echo "==> Apply $(basename "$p")"
+            ( cd "$RUNNER_TEMP/dxmt" && patch -p1 --forward < "$p" ) \
+              || { echo "::error::$(basename "$p") did not apply to DXMT $DXMT_VER — rebase or drop it"; exit 1; }
+          done
           # The cross toolchain DXMT's build-win64.txt pins, placed where @GLOBAL_SOURCE_ROOT@ expects it.
           mkdir -p "$RUNNER_TEMP/dxmt/toolchains"
           curl -fL "https://github.com/mstorsjo/llvm-mingw/releases/download/${MINGW_VER}/${MINGW_DIR}.tar.xz" -o "$RUNNER_TEMP/llvm-mingw.tar.xz"

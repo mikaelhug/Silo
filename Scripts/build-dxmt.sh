@@ -93,6 +93,13 @@ rm -rf "$WORK"; mkdir -p "$WORK"
 git clone --depth 1 --branch "$VER" --recurse-submodules --shallow-submodules \
   "https://github.com/${DXMT_REPO}.git" "$SRC"
 cd "$SRC"
+# Silo's backports on top of DXMT's tag (each with its rationale in its header). Required to apply: a
+# silently-skipped one would ship a DXMT that looks patched but isn't.
+for p in "$ROOT"/Scripts/dxmt-patches/*.patch; do
+  [ -e "$p" ] || break
+  echo "==> Apply $(basename "$p")"
+  patch -p1 --forward < "$p" || { echo "ERROR: $(basename "$p") did not apply to DXMT $VER — rebase or drop it"; exit 1; }
+done
 
 echo "==> Fetch the cross toolchain (mstorsjo/llvm-mingw $LLVM_MINGW_VERSION) DXMT's cross-file pins"
 # build-win64.txt references @GLOBAL_SOURCE_ROOT@/toolchains/$MINGW_DIR — so it must live in the source tree.
