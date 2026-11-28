@@ -71,6 +71,13 @@ public enum GraphicsBackend: String, Codable, Sendable, CaseIterable, Identifiab
     /// - GPTK: the full D3DMetal set incl. d3d12 (GPTK covers DX12), plus its NVIDIA shims `nvapi64`/`nvngx`
     ///   (the latter only exists once `GraphicsLinker.activateNVNGX` has aliased GPTK's inert
     ///   `nvngx-on-metalfx`). `d3dcompiler_*` left native.
+    /// **`d3d12`/`d3d12core` are DISABLED for DXMT and DXVK** for the same reason. The GPTK overlay writes
+    /// D3DMetal's `d3d12`/`d3d12core` into the BASE runtime's `lib/wine` in place, and DXVK runs on that base
+    /// while the DXMT clone is copied from it, so left to wine's load order, a game that PROBES D3D12 (Unreal
+    /// and friends `LoadLibrary` it to pick a renderer) loads D3DMetal's d3d12 against a non-D3DMetal `dxgi`
+    /// and crashes calling address 0 (measured by the Dino0005/Silo fork on DXMT). Disabled, the probe fails
+    /// and the game falls back to D3D11, which is what these backends translate. (`ProcessRouting` disables
+    /// them for a routed helper for the identical reason.)
     /// - DXMT: `d3d10core`/`d3d11`/`dxgi` + `winemetal` (its Metal bridge). D3D10/11 only — no d3d12/d3d9.
     /// - DXVK: `d3d9`/`d3d10core`/`d3d11`/`dxgi` forced **native** (`=n`) — stock upstream DXVK is a native DLL
     ///   set seeded into the prefix, not a wine builtin, so `=n` is what loads it. **Includes `dxgi`** — upstream
@@ -79,8 +86,8 @@ public enum GraphicsBackend: String, Codable, Sendable, CaseIterable, Identifiab
     public var dllOverrides: String {
         switch self {
         case .gptk: "d3d9,d3d10,d3d10_1,d3d10core,d3d11,d3d12,d3d12core,dxgi,nvapi64,nvngx=b"
-        case .dxmt: "d3d9,d3d10,d3d10_1,d3d10core,d3d11,dxgi,winemetal=b;nvapi64,nvngx="
-        case .dxvk: "d3d9,d3d10core,d3d11,dxgi=n;nvapi64,nvngx="
+        case .dxmt: "d3d9,d3d10,d3d10_1,d3d10core,d3d11,dxgi,winemetal=b;d3d12,d3d12core,nvapi64,nvngx="
+        case .dxvk: "d3d9,d3d10core,d3d11,dxgi=n;d3d12,d3d12core,nvapi64,nvngx="
         }
     }
 
