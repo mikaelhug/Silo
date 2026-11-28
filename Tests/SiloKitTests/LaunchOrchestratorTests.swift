@@ -172,7 +172,7 @@ struct MakePlanTests {
             config: cfg, backend: b, graphics: .dxmt, gameExe: gameExe, prefix: prefix, logURL: log)
 
         // DXMT forces ITS module set (incl. its winemetal Metal bridge) to builtin — D3D10/11 only, no d3d12.
-        #expect(plan.environment["WINEDLLOVERRIDES"] == "d3d9,d3d10,d3d10_1,d3d10core,d3d11,dxgi,winemetal=b;d3d12,d3d12core,nvapi64,nvngx=")
+        #expect(plan.environment["WINEDLLOVERRIDES"] == "d3d9,d3d10,d3d10_1,d3d10core,d3d11,dxgi,winemetal=b;nvapi64,nvngx=")
         // Unlike GPTK, DXMT ships no framework in lib/external — winemetal.so links the system Metal.framework
         // — so makePlan must NOT prepend /w/lib/external; the base bundled-deps DYLD path is left intact.
         #expect(plan.environment["DYLD_FALLBACK_FRAMEWORK_PATH"] == nil)
@@ -189,7 +189,7 @@ struct MakePlanTests {
             config: cfg, backend: b, graphics: .dxvk, gameExe: gameExe, prefix: prefix, logURL: log)
 
         // Native DXVK forces ITS d3d9/10core/11 + its own dxgi to native (=n) — the sole DirectX 9 path.
-        #expect(plan.environment["WINEDLLOVERRIDES"] == "d3d9,d3d10core,d3d11,dxgi=n;d3d12,d3d12core,nvapi64,nvngx=")
+        #expect(plan.environment["WINEDLLOVERRIDES"] == "d3d9,d3d10core,d3d11,dxgi=n;nvapi64,nvngx=")
         // The Vulkan driver is picked by dyld NAME lookup (an absolute CX_LIBVULKAN is ignored — verified
         // on-device), so DXVK's OWN MoltenVK dir must LEAD the fallback path, ahead of wine's bundled stock
         // one (which can't create a D3D device at any feature level).
@@ -581,7 +581,7 @@ struct LaunchPipelineTests {
         #expect(try String(contentsOf: overlaid, encoding: .utf8) == "DXMT-PE")
 
         let spawn = try #require(fake.invocations.last { $0.detached })
-        #expect(spawn.environment["WINEDLLOVERRIDES"] == "d3d9,d3d10,d3d10_1,d3d10core,d3d11,dxgi,winemetal=b;d3d12,d3d12core,nvapi64,nvngx=")
+        #expect(spawn.environment["WINEDLLOVERRIDES"] == "d3d9,d3d10,d3d10_1,d3d10core,d3d11,dxgi,winemetal=b;nvapi64,nvngx=")
         #expect(spawn.environment["WINEPREFIX"] == prefix.path)
     }
 

@@ -334,7 +334,7 @@ struct GameLibraryViewModelTests {
                 && ($0.arguments.first?.hasSuffix("game.exe") ?? false)
         })
         #expect(spawn.executable.path.contains("/wine-dxmt/bin/wine64"))   // the DXMT variant runtime
-        #expect(spawn.environment["WINEDLLOVERRIDES"] == "d3d9,d3d10,d3d10_1,d3d10core,d3d11,dxgi,winemetal=b;d3d12,d3d12core,nvapi64,nvngx=")
+        #expect(spawn.environment["WINEDLLOVERRIDES"] == "d3d9,d3d10,d3d10_1,d3d10core,d3d11,dxgi,winemetal=b;nvapi64,nvngx=")
         // The DXMT prefix-loader seeded winemetal.dll into the shared Steam prefix (needed for DXMT to load).
         let wm = paths.steamBottle.appendingPathComponent("drive_c/windows/system32/winemetal.dll")
         #expect(FileManager.default.fileExists(atPath: wm.path))
@@ -358,7 +358,7 @@ struct GameLibraryViewModelTests {
         // the bundled MoltenVK for winevulkan.
         #expect(spawn.executable.path.hasSuffix("/wine/bin/wine64"))           // base wine, NOT a variant clone
         #expect(!spawn.executable.path.contains("-dxvk"))
-        #expect(spawn.environment["WINEDLLOVERRIDES"] == "d3d9,d3d10core,d3d11,dxgi=n;d3d12,d3d12core,nvapi64,nvngx=")
+        #expect(spawn.environment["WINEDLLOVERRIDES"] == "d3d9,d3d10core,d3d11,dxgi=n;nvapi64,nvngx=")
         // DXVK's own MoltenVK dir leads the DYLD path (the driver is picked by dyld name lookup).
         #expect(spawn.environment["DYLD_FALLBACK_LIBRARY_PATH"]?.contains("/dxvk/lib:") == true)
         // DXVK's dlls were seeded into the shared Steam prefix's system32 (native `=n` loads them from there).
@@ -426,7 +426,7 @@ struct GameLibraryViewModelTests {
                 && ($0.arguments.first?.hasSuffix("game.exe") ?? false)
         })
         #expect(spawn.executable.path.contains("/wine-dxmt/bin/wine64"))   // the DXMT variant runtime
-        #expect(spawn.environment["WINEDLLOVERRIDES"] == "d3d9,d3d10,d3d10_1,d3d10core,d3d11,dxgi,winemetal=b;d3d12,d3d12core,nvapi64,nvngx=")
+        #expect(spawn.environment["WINEDLLOVERRIDES"] == "d3d9,d3d10,d3d10_1,d3d10core,d3d11,dxgi,winemetal=b;nvapi64,nvngx=")
     }
 
     @Test("A learned hint whose runtime was UNINSTALLED is dropped — Automatic degrades instead of dead-ending")
@@ -642,7 +642,7 @@ struct GameLibraryViewModelTests {
         let spawn = try #require(fake.invocations.last { $0.detached })
         // Launched on the cloned DXMT variant runtime (the loader directly).
         #expect(spawn.executable.path.contains("/wine-dxmt/bin/wine64"))
-        #expect(spawn.environment["WINEDLLOVERRIDES"] == "d3d9,d3d10,d3d10_1,d3d10core,d3d11,dxgi,winemetal=b;d3d12,d3d12core,nvapi64,nvngx=")
+        #expect(spawn.environment["WINEDLLOVERRIDES"] == "d3d9,d3d10,d3d10_1,d3d10core,d3d11,dxgi,winemetal=b;nvapi64,nvngx=")
         #expect(spawn.environment["WINEPREFIX"] == paths.manualBottle(game.id).path)   // its own isolated bottle
     }
 
@@ -661,7 +661,7 @@ struct GameLibraryViewModelTests {
 
         let spawn = try #require(fake.invocations.last { $0.detached })
         #expect(spawn.executable.path.contains("/wine-dxmt/bin/wine64"))      // Automatic sent 32-bit → DXMT
-        #expect(spawn.environment["WINEDLLOVERRIDES"] == "d3d9,d3d10,d3d10_1,d3d10core,d3d11,dxgi,winemetal=b;d3d12,d3d12core,nvapi64,nvngx=")
+        #expect(spawn.environment["WINEDLLOVERRIDES"] == "d3d9,d3d10,d3d10_1,d3d10core,d3d11,dxgi,winemetal=b;nvapi64,nvngx=")
         #expect(vm.statusMessage == "Launched Old32.")                        // launched, NOT refused
     }
 
