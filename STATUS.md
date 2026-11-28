@@ -1891,9 +1891,10 @@
 
 Every change in the fork (508 commits on top of upstream 0.4.1, read via `gh` and a fetched
 `refs/remotes/fork/main`) was put through the gate: real improvement? fits the architecture + hard
-constraints? quality/efficient? builds for macOS 27 under CLT? **Licence cut-off:** the fork relicensed
-LGPL-2.1-or-later → GPL-3.0-or-later at `2eccf7e` (2026-11-24); only code as of `2eccf7e^` (`e7fa617`, its
-0.7.8) was ported. Fork shas are the fork's; the upstream commit is in brackets.
+constraints? quality/efficient? builds for macOS 27 under CLT? The fork relicensed LGPL-2.1-or-later →
+GPL-3.0-or-later at `2eccf7e` (2026-11-24). The first pass stopped there; the user then cleared the
+post-relicense commits too, and their re-gate (below) adds no adoptions. Fork shas are the fork's; the
+upstream commit is in brackets.
 
 ### Adopted / adapted (20 commits, `706d66b`…`c727bb6`)
 | Fork change | Verdict | Why / how |
@@ -1942,9 +1943,22 @@ LGPL-2.1-or-later → GPL-3.0-or-later at `2eccf7e` (2026-11-24); only code as o
   (7aebbc4, b241dc0, b0270a4), Liquid Glass status bar (37590d3), Italian localization.
 
 ### Rejected
-- **Licence (after 2eccf7e, GPL-3.0):** the relicense itself, pipeline cache (9f28e9b…), shader-cache UI
-  (7470b2d, 630715c, 4b1c210), Apple-Games icon view (9605492, e78b6c8), DualSense Wine patches 0019–0036
-  (also MacGameFix GPL-3), TEKKEN PlayStation glyphs.
+- **Post-relicense commits (re-gated on merit once the user lifted the licence filter):**
+  - The relicense itself (2eccf7e): not applicable upstream.
+  - Pipeline cache (9f28e9b, 3078118, 3362e16, 7b751d9, f711f25, 74639f7): third-party MacGameFix code
+    (Mathias Kowoll, GPL-3.0), experimental and off by default, and it is written only for launches from
+    the rejected Steam-for-Mac path.
+  - Shader-cache UI (7470b2d, 630715c, 4b1c210, cfb02af): keyed on the fork's per-game host and game-app
+    bundle ids, which give each game its own Metal cache; upstream runs every game as one plain `wine`
+    process. Only D3DMetal's per-exe cache (`<DARWIN_USER_CACHE_DIR>/d3dm/<exe>/`, multi-GB, never removed
+    on uninstall) would carry over. **Deferred:** a rewrite for that cache alone, once on-device checks show
+    where D3DMetal writes under Silo's wine.
+  - Apple-Games-style icon view (9605492, e78b6c8): needs the rejected host apps.
+  - DualSense Wine patches 0019–0036 and their options (d5ad7a1, 9c522d9, ad38940, 92d543f, ce54176,
+    883a820, dac6911, da4ec19): MacGameFix code, on top of the rejected Steam-for-Mac controller stack
+    (`SteamInputControllers`), with Wine patches that would join the deferred runtime pipeline.
+  - 2b00ef2/eba5ed5: reverted in the fork itself.
+  - TEKKEN glyphs (14205fc, f62d084): single-game and Steam-Input-specific.
 - **Constraint #8:** CrossOverWineImporter / import-from-CrossOver (3088431, install-local-crossover-wine.sh),
   GStreamerAddOn for imports (55f743e), CX `lib64/apple_gptk` overlay (866e4d3), webhelper restore for an
   imported Wine (b7297f5), `fix-cx-lib64-env.py`, `CX_ROOT`.
