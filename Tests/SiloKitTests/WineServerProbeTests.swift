@@ -36,6 +36,52 @@ struct WineServerProbeTests {
         #expect(!WineServerProbe.isLive(prefix: prefix))          // socket gone → not live
     }
 
+    @Test("files left behind by a KILLED wineserver are not a live bottle")
+    func leftoverFilesAreNotLive() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let prefix = tmp.url.appendingPathComponent("SteamBottle")
+        let held = try holdWineServerLock(for: prefix)
+        defer { held.release() }
+        #expect(WineServerProbe.isLive(prefix: prefix))
+
+        // Exactly what `kill -9` leaves: nobody holds the lock, but lock and socket are still on disk.
+        held.unlock()
+        let dir = try #require(held.dir)
+        #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("socket").path))
+        #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("lock").path))
+        #expect(!WineServerProbe.isLive(prefix: prefix))
+    }
+
+    @Test("a lock nobody holds reads as free; an unopenable one is assumed live")
+    func lockProbeAnswers() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let path = tmp.url.appendingPathComponent("lock").path
+        FileManager.default.createFile(atPath: path, contents: Data())
+        #expect(!WineServerProbe.isLockHeld(at: path))
+        // Can't ask → the safe answer is "live", never "go ahead and move the prefix".
+        #expect(WineServerProbe.isLockHeld(at: tmp.url.appendingPathComponent("absent").path))
+    }
+
+    @Test("a held lock without its socket isn't a reachable server")
+    func socketStillRequired() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let prefix = tmp.url.appendingPathComponent("SteamBottle")
+        let held = try holdWineServerLock(for: prefix)
+        defer { held.release() }
+        try FileManager.default.removeItem(at: try #require(held.dir).appendingPathComponent("socket"))
+        #expect(!WineServerProbe.isLive(prefix: prefix))
+    }
+
+    @Test("the fixture's per-user dir is 0700, as Wine requires of a shared TMPDIR")
+    func fixtureDirIsPrivate() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let held = try holdWineServerLock(for: tmp.url.appendingPathComponent("Bottle"))
+        defer { held.release() }
+        let wineDir = try #require(held.dir).deletingLastPathComponent()
+        let mode = try FileManager.default.attributesOfItem(atPath: wineDir.path)[.posixPermissions] as? Int
+        #expect(mode == 0o700)
+    }
+
     @Test("isAnyBottleLive spots a live manual bottle, and reports false when all are quiet")
     func anyBottleLive() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
