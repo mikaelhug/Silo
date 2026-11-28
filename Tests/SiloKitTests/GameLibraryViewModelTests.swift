@@ -899,7 +899,8 @@ struct GameLibraryViewModelTests {
     /// Launch `game` with the wined3d-fallback signature appended to its log during the spawn (the proven
     /// deterministic pattern — the monitor reads the tail on start), and return the resulting status.
     private func statusAfterWined3dSignature(
-        _ vm: GameLibraryViewModel, _ fake: FakeProcessRunner, log: URL, game: SteamApp) async -> String? {
+        _ vm: GameLibraryViewModel, _ fake: FakeProcessRunner, log: URL, game: SteamApp,
+        expectingComplaint: Bool = false) async -> String? {
         fake.onRun = { inv in
             guard inv.detached, inv.logURL == log, let handle = try? FileHandle(forWritingTo: log) else { return }
             handle.seekToEndOfFile()
@@ -908,6 +909,13 @@ struct GameLibraryViewModelTests {
         }
         await vm.play(game)
         try? await Task.sleep(for: .milliseconds(200))   // the handler messages a beat after play() returns
+        // A complaint that IS expected is polled for (bounded) — under the full parallel suite the beat can
+        // outlast 200 ms. An absent one can only be shown by waiting the fixed beat.
+        if expectingComplaint {
+            for _ in 0..<100 where vm.statusMessage?.contains("couldn't") != true {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
         return vm.statusMessage
     }
 
@@ -924,7 +932,7 @@ struct GameLibraryViewModelTests {
         let dx11 = try installedGamePEImports(
             paths, appID: 811, name: "DX11", dir: "DX11", machine: 0x8664, imports: ["d3d11.dll"])
         let controlStatus = await statusAfterWined3dSignature(
-            vm, fake, log: paths.log(forAppID: 811), game: dx11)
+            vm, fake, log: paths.log(forAppID: 811), game: dx11, expectingComplaint: true)
         #expect(controlStatus?.contains("couldn't") == true)
 
         // A DX8 title: wine's builtin d3d8 sits directly on wined3d, which announces its renderer for d3d8
