@@ -244,7 +244,7 @@ GPTK claims `nvapi64,nvngx=b`, DXMT and DXVK **disable** them (`=`). GPTK is 64-
 **Known open issue (not yet fixed):** the GPTK overlay writes D3DMetal's `d3d12`/`d3d12core` into the BASE
 `lib/wine` in place, DXVK runs on that base, and the DXMT clone is copied from it, so neither override set
 names `d3d12`. A DXMT/DXVK game that PROBES D3D12 may load D3DMetal's d3d12 against a non-D3DMetal `dxgi` and
-crash (measured by the Dino0005/Silo fork on DXMT). Simply disabling `d3d12` there was tried and reverted
+crash (reported on DXMT). Simply disabling `d3d12` there was tried and reverted
 (2026-11-28): it would stop a game that HARD-imports d3d12 next to d3d11 from loading at all. The fix needs a
 per-game rule or wine's own d3d12 restored into the variant, plus an on-device check.
 

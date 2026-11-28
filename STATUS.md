@@ -3,10 +3,14 @@
 > Updated every iteration. `CLAUDE.md` is the contract; this is the state.
 
 ## Now
-- **🍴 Fork port — Dino0005/Silo (2026-11-28; 638 tests green, no new Swift warnings).** Focused commits
-  carry over the fork's worthwhile fixes (SDK declaration, Steam logo + button feedback, wineserver lock
-  probe, external Steam libraries, PEIcon, readiness, DXMT Xcode 27 patch, …). Shipped as 0.6.0.
-  Full adopt/adapt/defer/reject ledger with reasons: **"Fork port ledger"** below. Nothing pushed.
+- **🚀 0.6.0 released (2026-11-28).** Steam readiness that fires on a cold start (and waits for a sign-in in
+  progress, failing open), lock-based bottle liveness, Steam libraries on other drives, real `.exe` icons,
+  the merged + filterable library with header art cached on disk, the Steam-logo button, Game Controllers,
+  linking against the real SDK, and the DXMT Xcode 27 patch.
+  - ⚠️ **Not yet verified on-device** (this box has no Silo runtime/bottle): Steam start-up + sign-in incl.
+    offline mode (`ActiveUser`), the new library UI, the Steam logo rendering.
+  - **Open:** DXMT/DXVK games that PROBE D3D12 load D3DMetal's d3d12 (see CLAUDE.md, "Known open issue");
+    the runtime build pipeline without x86_64 Homebrew is being ported on its own branch.
 - **🩹 GPTK overlay no longer replaces wine's `d3d10` (2026-11-28; 585 tests green, no Swift warnings).** Follow-up
   from #9.
   - **Defect:** `overlayGPTK` copied GPTK's 2-export stub `d3d10.dll` (+ its `d3d10.so` → libd3dshared) over
@@ -1886,123 +1890,6 @@
   `LibraryViewModel` PID monitor); `lastPlayed` stamped; `Updater` wired (bootstrap check → About
   "Update available"); exe **picker** in GameSettingsSheet (`ExecutableResolver.allExecutables`);
   library auto-refresh on app re-activation (scenePhase).
-
-## Fork port ledger — Dino0005/Silo (2026-11-28)
-
-Every change in the fork (508 commits on top of upstream 0.4.1, read via `gh` and a fetched
-`refs/remotes/fork/main`) was put through the gate: real improvement? fits the architecture + hard
-constraints? quality/efficient? builds for macOS 27 under CLT? The fork relicensed LGPL-2.1-or-later →
-GPL-3.0-or-later at `2eccf7e` (2026-11-24). The first pass stopped there; the user then cleared the
-post-relicense commits too, and their re-gate (below) adds no adoptions. Fork shas are the fork's; the
-upstream commit is in brackets.
-
-### Adopted / adapted (`706d66b`…`c727bb6`, then the review fixes `9b67ff5`…`0f3c3dc`)
-
-An independent review of the whole diff before the 0.6.0 release found six defects, all addressed. Play
-failed closed on the inferred sign-in signal, so it now fails open (the a727ef2 lesson). The `d3d12`
-disable was reverted. The web-helper repair left a stale pid behind. Log rotation stranded an open log
-window. Wine Config… lost its disabled state. The readiness probe did I/O on the main actor.
-| Fork change | Verdict | Why / how |
-|---|---|---|
-| 6f2c22c platform-version + vtool guard (+49cc23f ToolbarItems) | adopted [706d66b, cfc99e4] | Binary recorded `sdk 15.0` → macOS 27 drew the pre-Liquid-Glass look. Verified: `sdk 27.2` now. |
-| Steam logo `steam.pdf` (c7d2ff5, aa74bc1, b3613d8) | adapted [cfc99e4] | User-requested. Non-trapping lookup fixed for Swift 6.4's `Contents/Resources` bundle layout; build fails if missing. ⚠️ It is Valve's official logo (trademark), used to label "Open Steam". |
-| 3204c78 + 020aace Steam button spinner + status lines | adapted [cfc99e4] | Silent click on a slow start; dropped the MF-session half. |
-| cb38174 + b7ac343/94dccd0 wineserver lock probe, 0700 fixture | adopted [47acf92] | Crashed server's socket made a bottle live forever. Fixture tracks holders. Relic sweep (106c6f9) not taken. |
-| c7d2ff5 (discovery) + 4b56238 external libraries + appinfo from Steam root | adapted [310c0ee] | `E:\SteamLibrary` via `dosdevices`; appinfo.vdf only exists in the Steam install. |
-| b9d6400, bcc304e, 4f81bd2, 1da1384 PEIcon | adopted [b034bff] | Icons never extracted (extra tree level). Verified on real PEs (distlib `*.exe` → 48×48). |
-| 2221a9c (+d12b082) fallback monitor off-main, coalesced | adopted [109db04] | 98% CPU main-actor flood on chatty logs. |
-| a5a4140 (rest) GPTK default + staging-dir filter | adopted [667566a] | Deleted GPTK stayed "ready"; `.gptk-import-*` listed as an install. |
-| 7c0a2da-style test hardening | adapted [4530052] | DX8 control case polled instead of a fixed 200 ms beat (flaked under load). |
-| ca2cf2a keep last 5 launch logs | adapted [8ebf8c5, 3a94abf] | Backend report skips rotated logs; rotation copies the current log, so an open log window keeps following. |
-| 9314f46 + daaadd6 strip inherited DYLD_LIBRARY_PATH / CA debug vars | adapted [0981027] | Inherited-only denylist, so `EnvFlags.extra` still wins. |
-| 2f00796, 05864d2, ae339af, b1869d8 Steam readiness | adapted [24582a0, 9b67ff5, 0f3c3dc] | Rename-blind kqueue, elapsed-time failsafe, stale pid. Adapted: Play waits for sign-in only while Steam is visibly busy and **fails open** (the a727ef2 lesson: never gate Play on an inferred signal); Open Steam waits for the process only; 300 s ceiling, 35 s idle window. ⚠️ `ActiveUser` semantics need on-device proof (offline mode). |
-| a33bd3d warm-up force-quit fallback | adopted [3d1d33c] | Re-exec'd client survived a timed-out warm-up. |
-| ff2821d (patch only) DXMT 0001 Xcode 27 atomic_fetch_add + apply loop | adopted [fecab93] | Next DXMT CI build on xcode-27 would fail. Applies to v0.72 (checked); compile is CI-only. |
-| 3aab656 release.yml dispatches pages.yml | adopted [c2e2db1] | Download counter showed the previous version. |
-| 658d883 + 7ea4c2f DXMT clone gets D3DMetal's d3d12 | **deferred** (92694e4, reverted in d25b362) | Disabling `d3d12,d3d12core` for DXMT/DXVK was tried; review found it stops a game that HARD-imports d3d12 next to d3d11 from loading at all. Needs a per-game rule or wine's d3d12 restored into the variant, plus an on-device check. |
-| b563281 Game Controllers (joy.cpl) | adapted [a9e4432, efa6813] | Manual bottles had no way to reach it; MF variant dropped. |
-| cba3f53 update badge | adapted [329fa12] | Badge only; the subtitle already shows the version. |
-| 363afc7 + 2e7d1a7 Steam header art on disk + header_image fallback | adapted [4569e5e] | Offline blank tiles; 404 `header.jpg`. Header only, no portrait covers. |
-| 5c450f1 (Classic no-crop only) | adapted [8370c68] | 92 pt band cropped titles; box keeps 460:215. |
-| caa9f6c LibraryEntry merged order + kind filter | adopted [c727bb6] | One alphabetical grid, All/Steam/Non-Steam. |
-
-### Deferred — real, but needs CI + a new runtime + on-device proof (good follow-up)
-- **Runtime build without x86_64 Homebrew** (113c6c3, 0119530, 5ecc396, a65f456, 4629447, ff2821d's LLVM
-  15 / venv meson, 2b63dfc, 49f1fd1): upstream's `bootstrap-x86-brew.sh` path fails on current runners
-  (Homebrew now refuses Intel installs); the fork's pipeline is green there. Must keep the xcode-27 runner.
-- **GStreamer 1.24.4 built into the runtime** (ed5fd60, d78b554, 6d4af0e, 6715576, 518145a): no game video
-  on a clean Mac today (bundler excludes the media stack). Open legal question: FFmpeg with all decoders.
-- **Wine patches** — adopt candidates 0002 (cfgmgr32 exit crash), 0004 (Highball msync leak), 0006
-  (winegstreamer user-data), 0012 (wait on current process), 0016 (app icon once per process); adapt 0005,
-  0007/0017/0018 (audio), 0009 (NV12), 0015 (IPv6 sockets; clean-room claim to review). Keep in
-  `Scripts/wine-patches/` (`Scripts/patches/` already holds a DXVK patch).
-- `sign-wine-tree.sh` (00aa7c0), `CX_APPLEGPTK_LIBD3DSHARED_PATH` for GPTK launches (f6e316f — verify the
-  string in our ntdll first), nvapi64 Wine placeholder for Streamline DLSS (064c5e6/b418144), DXMT 0004/0006
-  (Mavrik frame latency), DLSS under DXMT (4f0bf91), in-session Steam self-update re-wrap
-  (96bb55d/881dbe5/9549ed8), `STEAM_CEF_COMMAND_LINE` removal (b8801c7 — contradicts our 2026-06-28 note).
-- UI/product choices: Liquid Glass `AppIcon.icon` (a51b2c7, needs actool/full Xcode), keep-display-awake
-  (4249211 idea), "Stop bottle processes" menu (caef57c — vs the Phase 4 no-lifecycle contract), SteamThrobber
-  (711b5b6), custom manual covers (9f0a81d+df9acf7), shortcut exe icon + squircle (3eb22bc, bd2d14c,
-  f5577a9), shortcut location (af88286), dimmed unreachable manual games (fac7b5e), backend tag on Steam
-  tiles (72c4040), release-notes sheet (ee357d2), DXMT/D3D12 mismatch note, settings row descriptions
-  (7aebbc4, b241dc0, b0270a4), Liquid Glass status bar (37590d3), Italian localization.
-
-### Rejected
-- **Post-relicense commits (re-gated on merit once the user lifted the licence filter):**
-  - The relicense itself (2eccf7e): not applicable upstream.
-  - Pipeline cache (9f28e9b, 3078118, 3362e16, 7b751d9, f711f25, 74639f7): third-party MacGameFix code
-    (Mathias Kowoll, GPL-3.0), experimental and off by default, and it is written only for launches from
-    the rejected Steam-for-Mac path.
-  - Shader-cache UI (7470b2d, 630715c, 4b1c210, cfb02af): keyed on the fork's per-game host and game-app
-    bundle ids, which give each game its own Metal cache; upstream runs every game as one plain `wine`
-    process. Only D3DMetal's per-exe cache (`<DARWIN_USER_CACHE_DIR>/d3dm/<exe>/`, multi-GB, never removed
-    on uninstall) would carry over. **Deferred:** a rewrite for that cache alone, once on-device checks show
-    where D3DMetal writes under Silo's wine.
-  - Apple-Games-style icon view (9605492, e78b6c8): needs the rejected host apps.
-  - DualSense Wine patches 0019–0036 and their options (d5ad7a1, 9c522d9, ad38940, 92d543f, ce54176,
-    883a820, dac6911, da4ec19): MacGameFix code, on top of the rejected Steam-for-Mac controller stack
-    (`SteamInputControllers`), with Wine patches that would join the deferred runtime pipeline.
-  - 2b00ef2/eba5ed5: reverted in the fork itself.
-  - TEKKEN glyphs (14205fc, f62d084): single-game and Steam-Input-specific.
-- **Constraint #8:** CrossOverWineImporter / import-from-CrossOver (3088431, install-local-crossover-wine.sh),
-  GStreamerAddOn for imports (55f743e), CX `lib64/apple_gptk` overlay (866e4d3), webhelper restore for an
-  imported Wine (b7297f5), `fix-cx-lib64-env.py`, `CX_ROOT`.
-- **Alt-loader host / Dock-tile ownership** (GameHostBundle, AltLoader*, game-loader, 24c441a, LaunchLeftovers
-  6501fa3/502e16c/943db4b/1633661/de22870, HostSystemServices 1ec1a6d, cb82940, 12ddde0, GameLauncherExe,
-  UnrealLauncher, 3075a04): the complexity this contract removed on 2026-07-13; also watches game exit and
-  kills by name (Phase 4).
-- **NativeSteam / Steam-for-Mac integration** (~4.4k lines: appinfo.vdf patching, CEF debug-port injection,
-  compat tool, second bottle, steam-hook, lsteamclient + Wine 0003/0008): breaks the one-shared-bottle
-  topology, modifies a third-party client, fragile across Steam updates.
-- **Media Foundation bottle + shared saves** (MediaFoundation*, SharedSave*, BottleCloner, 9f1fc8e): a second
-  Steam bottle plus user-imported Microsoft DLLs (legal/product ambiguity).
-- **Per-game hacks with committed prebuilt DLL blobs:** depth fix (c967553, c7dc437, 070f86c), Spider-Man 2
-  T-pose + CShaderFix + DXC (035f50a, 12c198e), Uncharted quit fix (44d6ccc), DXMT 0002/0003/0005 (God of
-  War), Metal 4 overlay dylib (89e2a45).
-- **SteamOverlayDXGIPatch** (d79d840): byte-patches Apple's GPTK `dxgi.dll` (GPTK licence question; exact to
-  one build).
-- Wine 0010/0011/0013/0014 (no measured benefit); relic sweep 106c6f9/5fb1e13 (inert after the lock probe);
-  bundle-id change / LegacyIdentifiers; `SILO_GITHUB_REPO` → fork (946f1b4, 62133c4); website `docs/`;
-  Italian-only `isItalianLocale` branches; Icons/Portrait tile styles; ManualGameDetailView + steamAppID
-  link (676b5cc, 66b1d26); hidden `userIcon` file (1588979); debug knob b889402; 2ffd770 (alt-loader only);
-  cf1c35a (not reproducible: `appdetails` is keyed by the requested id today); a06381b/fc5d921 (fork
-  reverted them); Developer ID option in sign.sh (optional, low value).
-
-### Already upstream
-4f42231, ae36d51 (NVIDIA shims), ae31852 (Metal 3/4), 97d4090 (d3dcompiler_47), 270258a (pagination),
-fe0fc52, 4b7e4a8, 3b23580, b011ae6 (tolerant decode), 12626b5 (≈ #10 fix), d7590a2/0e2752a (Rosetta;
-upstream's file-marker probe is better), 772cb10/fa968b8 (readable errors), LaunchArgumentMerge, 7449c3c /
-a753dcf (Xcode 27.2), isolated-bottle msync, Steamworks redistributables filter (upstream's explicit list is
-better), 83b22e6 (upstream fixes), the AMD→NVIDIA vendor fix (`activateNVNGX`).
-
-### Not verified here
-No Silo runtime or bottle on this box. Readiness `ActiveUser`, the d3d12 disable, the Steam-button and
-library-filter UI, the uncropped tile art and the Steam logo rendering all need an on-device / visual pass.
-**Environment change mid-session:** `/Applications/Xcode.app` appeared at 10:47 and `xcode-select` now
-points at it with its licence not accepted, so plain `git`/`swift`/`python3` refuse to run. This work ran
-with `DEVELOPER_DIR=/Library/Developer/CommandLineTools`. Under that override every build (an untouched
-`caf0990` too) adds one `ld` warning, "unable to find Objective-C runtime support library 'arclite'". It is
-environmental, like the three search-path ones.
 
 ## Review backlog (remaining)
 - PERF (deferred per user — say "do perf"): msync default-on (esync/msync mutually-exclusive enum);
