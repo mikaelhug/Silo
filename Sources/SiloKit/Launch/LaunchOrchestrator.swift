@@ -8,15 +8,36 @@ public struct LaunchOrchestrator: Sendable {
     private let runner: ProcessRunning
     private let linker: GraphicsLinker
     private let presenceInstaller: SteamPresenceInstaller
+    /// The bottle's Windows Steam install. Steam's launch configuration (`appcache/appinfo.vdf`) lives there
+    /// and ONLY there — not in a secondary library folder — so it's asked before `app.libraryPath`.
+    private let steamClientRoot: URL?
 
     public init(
         runner: ProcessRunning,
         linker: GraphicsLinker,
-        presenceInstaller: SteamPresenceInstaller = SteamPresenceInstaller()
+        presenceInstaller: SteamPresenceInstaller = SteamPresenceInstaller(),
+        steamClientRoot: URL? = nil
     ) {
         self.runner = runner
         self.linker = linker
         self.presenceInstaller = presenceInstaller
+        self.steamClientRoot = steamClientRoot
+    }
+
+    /// Steam's own launch entry for `app`: the Steam install first, then the game's library (which IS the
+    /// install for a primary-library game). With the library alone, a game in a second library (an external
+    /// drive) never found `appinfo.vdf`: it lost Steam's launch arguments and fell back to the biggest-exe
+    /// heuristic.
+    func steamLaunchEntry(for app: SteamApp) -> SteamAppInfo.LaunchEntry? {
+        var roots: [URL] = []
+        for root in [steamClientRoot, app.libraryPath].compactMap({ $0 })
+        where !roots.contains(where: { $0.standardizedFileURL == root.standardizedFileURL }) {
+            roots.append(root)
+        }
+        for root in roots {
+            if let entry = SteamAppInfo.windowsLaunch(steamRoot: root, appID: app.appID) { return entry }
+        }
+        return nil
     }
 
     public enum LaunchError: Error, Sendable, Equatable {
@@ -248,8 +269,7 @@ public struct LaunchOrchestrator: Sendable {
             try Self.makePlan(
                 config: config, backend: backend, graphics: graphics, wine: launchWine,
                 gameExe: gameExe, prefix: prefix, logURL: logURL,
-                steamArguments: SteamAppInfo.windowsLaunch(steamRoot: app.libraryPath,
-                                                           appID: app.appID)?.arguments ?? [],
+                steamArguments: steamLaunchEntry(for: app)?.arguments ?? [],
                 virtualDesktop: GraphicsFallback.requestedUnavailableDisplayMode(priorLog),
                 desktopGeometry: desktopGeometry,
                 coResidentWithSteamClient: true,   // the shared Steam bottle — msync is mandatory here
@@ -455,7 +475,7 @@ public struct LaunchOrchestrator: Sendable {
         // Steam knows exactly which binary it would run — use that before guessing. `hl2.exe` is the case
         // that matters: the heuristic picked the biggest exe in the tree (`bin/elementviewer.exe`, a 3 MB
         // model viewer) over a 250 KB launcher at the root.
-        if let entry = SteamAppInfo.windowsLaunch(steamRoot: app.libraryPath, appID: app.appID) {
+        if let entry = steamLaunchEntry(for: app) {
             let exe = installURL.appendingPathComponent(entry.executable)
             if FileManager.default.fileExists(atPath: exe.path) { return exe }
         }

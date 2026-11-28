@@ -184,7 +184,8 @@ public final class GameLibraryViewModel {
         guard steamReady else { loadState = .notReady; return }
         var failure: String?
         do {
-            games = try await discovery.discoverGames(steamRoot: paths.steamBottleClientDir)
+            games = try await discovery.discoverGames(steamRoot: paths.steamBottleClientDir,
+                                                     bottlePrefix: paths.steamBottle)
                 .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         } catch DiscoveryEngine.DiscoveryError.steamDirNotFound {
             games = []   // Steam installed but no library yet — drives onboarding, not alarms.

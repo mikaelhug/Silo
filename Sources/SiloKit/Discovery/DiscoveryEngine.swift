@@ -25,14 +25,16 @@ public actor DiscoveryEngine {
         case libraryUnreadable(URL)
     }
 
-    /// Discover all games reachable from `steamRoot` (the primary Steam install directory).
-    public func discoverGames(steamRoot: URL) throws -> [SteamApp] {
+    /// Discover all games reachable from `steamRoot` (the primary Steam install directory). `bottlePrefix`
+    /// is the Wine prefix Steam runs in: Steam under Wine writes its extra libraries as Windows paths
+    /// (`D:\SteamLibrary`), which only the prefix's `dosdevices` can map back to the Mac.
+    public func discoverGames(steamRoot: URL, bottlePrefix: URL? = nil) throws -> [SteamApp] {
         let primarySteamapps = steamRoot.appendingPathComponent("steamapps", isDirectory: true)
         guard fileManager.fileExists(atPath: primarySteamapps.path) else {
             throw DiscoveryError.steamDirNotFound(primarySteamapps)
         }
 
-        let libraryRoots = collectLibraryRoots(primarySteamRoot: steamRoot)
+        let libraryRoots = collectLibraryRoots(primarySteamRoot: steamRoot, bottlePrefix: bottlePrefix)
 
         var apps: [SteamApp] = []
         var seen = Set<Int>()
@@ -51,10 +53,10 @@ public actor DiscoveryEngine {
 
     // MARK: - Internals
 
-    /// Primary library + any host-absolute paths from `libraryfolders.vdf`, de-duplicated.
-    /// (Windows-style paths from a Wine bottle are skipped for now — games in the single-downloader
-    /// model land in the primary C: library; cross-drive translation is a documented follow-up.)
-    private func collectLibraryRoots(primarySteamRoot: URL) -> [URL] {
+    /// Primary library + every other library in `libraryfolders.vdf`, de-duplicated: host-absolute paths as
+    /// they are, Windows-style ones (what Steam under Wine writes, e.g. a library on an external drive added
+    /// in Steam's Storage settings) through the bottle's `dosdevices` drive symlinks.
+    private func collectLibraryRoots(primarySteamRoot: URL, bottlePrefix: URL?) -> [URL] {
         var roots: [URL] = [primarySteamRoot]
         var seenPaths = Set([primarySteamRoot.standardizedFileURL.path])
 
@@ -66,14 +68,47 @@ public actor DiscoveryEngine {
         if vdfSize <= maxManifestBytes,
            let text = try? String(contentsOf: vdf, encoding: .utf8),
            let folders = try? libraryDecoder.decode(text: text) {
-            for folder in folders where folder.path.path.hasPrefix("/") {
-                let standardized = folder.path.standardizedFileURL
-                if seenPaths.insert(standardized.path).inserted {
-                    roots.append(standardized)
+            for folder in folders {
+                let resolved: URL?
+                if folder.rawPath.hasPrefix("/") {
+                    resolved = folder.path.standardizedFileURL
+                } else if let bottlePrefix {
+                    resolved = hostURL(forWindowsPath: folder.rawPath, bottlePrefix: bottlePrefix)
+                } else {
+                    resolved = nil
+                }
+                if let resolved, seenPaths.insert(resolved.path).inserted {
+                    roots.append(resolved)
                 }
             }
         }
         return roots
+    }
+
+    /// `D:\Games\SteamLibrary` → (`d`, `Games/SteamLibrary`); nil for anything that isn't a drive path.
+    static func splitWindowsPath(_ path: String) -> (drive: Character, rest: String)? {
+        let chars = Array(path)
+        guard chars.count >= 2, chars[1] == ":", chars[0].isASCII, chars[0].isLetter,
+              let drive = chars[0].lowercased().first else { return nil }
+        // Either separator, and a run of them collapses (an un-unescaped `\\` must not become `//`).
+        let rest = String(chars[2...])
+            .split(whereSeparator: { $0 == "\\" || $0 == "/" })
+            .joined(separator: "/")
+        return (drive, rest)
+    }
+
+    /// The Mac location of a Windows drive path, via `<prefix>/dosdevices/<drive>:` — the symlink Wine
+    /// itself uses for that drive letter (`c:` → `../drive_c`, `z:` → `/`, or a mapped volume). nil when the
+    /// path isn't a drive path or the bottle has no such drive.
+    func hostURL(forWindowsPath path: String, bottlePrefix: URL) -> URL? {
+        guard let (drive, rest) = Self.splitWindowsPath(path) else { return nil }
+        let link = bottlePrefix.appendingPathComponent("dosdevices", isDirectory: true)
+            .appendingPathComponent("\(drive):")
+        guard let target = try? fileManager.destinationOfSymbolicLink(atPath: link.path) else { return nil }
+        let base = target.hasPrefix("/")
+            ? URL(fileURLWithPath: target, isDirectory: true)
+            : link.deletingLastPathComponent().appendingPathComponent(target, isDirectory: true)
+        return (rest.isEmpty ? base : base.appendingPathComponent(rest, isDirectory: true)).standardizedFileURL
     }
 
     /// `required` marks the primary library: a listing failure there throws `libraryUnreadable` (the UI

@@ -105,4 +105,56 @@ struct DiscoveryEngineTests {
         #expect(apps.map(\.appID) == [220])                       // 228980 hidden — not a game
         #expect(!apps.contains { $0.name == "Steamworks Common Redistributables" })
     }
+
+    // MARK: - Windows-style libraries (Steam under Wine; ported from the Dino0005/Silo fork, c7d2ff5)
+
+    @Test("a Windows-style library is found through the bottle's dosdevices drive symlink")
+    func windowsLibraryViaDosdevices() async throws {
+        let tmp = try TempDir()
+        let prefix = try tmp.makeDir("Bottle")
+        let steamRoot = try makeSteamRoot(tmp, named: "Bottle/drive_c/Steam", manifests: ["appmanifest_220.acf"])
+        let external = try makeSteamRoot(tmp, named: "Volumes/Ext/SteamLibrary",
+                                         manifests: ["appmanifest_570.acf"])
+        let dosdevices = try tmp.makeDir("Bottle/dosdevices")
+        let fm = FileManager.default
+        try fm.createSymbolicLink(atPath: dosdevices.appendingPathComponent("c:").path,
+                                  withDestinationPath: "../drive_c")   // relative, as wine writes it
+        try fm.createSymbolicLink(atPath: dosdevices.appendingPathComponent("e:").path,
+                                  withDestinationPath: tmp.url.appendingPathComponent("Volumes/Ext").path)
+        // What Steam under Wine actually writes: its own library as C:\…, the external one as E:\….
+        let vdf = """
+        "libraryfolders"
+        {
+            "0" { "path" "C:\\\\Steam" }
+            "1" { "path" "E:\\\\SteamLibrary" }
+            "2" { "path" "Q:\\\\NoSuchDrive" }
+        }
+        """
+        try tmp.write("Bottle/drive_c/Steam/steamapps/libraryfolders.vdf", vdf)
+
+        let apps = try await DiscoveryEngine().discoverGames(steamRoot: steamRoot, bottlePrefix: prefix)
+        #expect(apps.map(\.appID).sorted() == [220, 570])    // C:\Steam de-duplicates onto the primary
+        #expect(apps.first { $0.appID == 570 }?.libraryPath.standardizedFileURL.path
+                == external.standardizedFileURL.path)
+
+        // Without the prefix there's no way to map a drive letter: only the primary library is read.
+        let primaryOnly = try await DiscoveryEngine().discoverGames(steamRoot: steamRoot)
+        #expect(primaryOnly.map(\.appID) == [220])
+    }
+
+    @Test("drive-path parsing", arguments: [
+        ("D:\\SteamLibrary", "d", "SteamLibrary"),
+        ("e:\\Games\\Steam Library\\", "e", "Games/Steam Library"),
+        ("Z:\\", "z", ""),
+    ])
+    func splitWindowsPath(input: String, drive: String, rest: String) {
+        let split = DiscoveryEngine.splitWindowsPath(input)
+        #expect(split.map { String($0.drive) } == drive)
+        #expect(split?.rest == rest)
+    }
+
+    @Test("non-drive paths aren't Windows drive paths", arguments: ["/Volumes/Ext", "SteamLibrary", "1:\\x", ""])
+    func notWindowsPath(input: String) {
+        #expect(DiscoveryEngine.splitWindowsPath(input) == nil)
+    }
 }
