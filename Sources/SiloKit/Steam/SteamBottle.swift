@@ -61,6 +61,8 @@ public struct SteamBottle: Sendable {
 
     /// The bottle's Wine prefix.
     public var prefix: URL { prefixDir }
+    /// The Windows Steam install inside the bottle (`…/Program Files (x86)/Steam`).
+    public var clientDirectory: URL { clientDir }
 
     /// Steam is installed in the bottle once `steam.exe` exists.
     public var isSteamInstalled: Bool { fileManager.fileExists(atPath: exe.path) }

@@ -69,6 +69,10 @@ struct SteamClientSessionTests {
         let start = clock.now
         let task = Task { await session.ensureRunning() }
         try await Task.sleep(for: .milliseconds(80))   // let the wait arm its watch
+        // A real Steam registers from inside a live bottle — and a pid with NO wineserver is exactly what
+        // `clearStalePid` repairs before a launch, so the server must be up when the pid lands.
+        let removeSocket = try makeWineServerSocket(for: paths.steamBottle)
+        defer { removeSocket() }
         try setActivePid(paths, 0x1234)             // flip to a live pid → the watch fires
         let running = await task.value
 
@@ -329,5 +333,111 @@ struct SteamClientSessionTests {
         #expect(fake.invocations.filter(\.detached).count == 1)                    // no normal launch after
         #expect(fake.invocations.contains { $0.arguments.contains("taskkill") })
         #expect(try Data(contentsOf: dir.appendingPathComponent("steamwebhelper.exe")) == wrapper)   // untouched
+    }
+
+    // MARK: - Readiness that actually fires (ported from the Dino0005/Silo fork, adapted)
+
+    /// Replace `user.reg` the way WINE saves it: a new file renamed over the old one (no in-place write).
+    private func replaceUserReg(_ paths: AppPaths, pid: UInt32, activeUser: UInt32? = nil) throws {
+        var text = "WINE REGISTRY Version 2\n\n[Software\\\\Valve\\\\Steam\\\\ActiveProcess]\n"
+        text += "\"pid\"=dword:\(String(pid, radix: 16))\n"
+        if let activeUser { text += "\"ActiveUser\"=dword:\(String(activeUser, radix: 16))\n" }
+        try FileManager.default.createDirectory(at: paths.steamBottle, withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: paths.steamBottle.appendingPathComponent("user.reg"), options: .atomic)
+    }
+
+    @Test("resolves when wine REPLACES user.reg (rename), which a kqueue watch alone never sees")
+    func resolvesOnReplacedUserReg() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (session, paths) = make(tmp)
+        try replaceUserReg(paths, pid: 0)
+        session.readinessTimeout = 3                // idle failsafe; ticks every 0.6 s
+
+        let clock = ContinuousClock()
+        let start = clock.now
+        let task = Task { await session.ensureRunning() }
+        try await Task.sleep(for: .milliseconds(80))
+        let removeSocket = try makeWineServerSocket(for: paths.steamBottle)   // Steam registers from a live bottle
+        defer { removeSocket() }
+        try replaceUserReg(paths, pid: 0x1234)      // the watch holds the OLD vnode → only the tick sees this
+        let running = await task.value
+
+        #expect(running)
+        #expect(clock.now - start < .seconds(2.5))  // well under the 3 s failsafe
+    }
+
+    @Test("the failsafe counts IDLE time: a Steam still writing its logs is waited out")
+    func idleCountdownWaitsForABusySteam() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (session, paths) = make(tmp)
+        try replaceUserReg(paths, pid: 0)
+        session.readinessTimeout = 0.5
+        let log = paths.steamBottleClientDir.appendingPathComponent("logs/bootstrap_log.txt")
+        try FileManager.default.createDirectory(at: log.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try Data().write(to: log)
+
+        let task = Task { await session.ensureRunning() }
+        // Busy for 1.5 s — three times the idle failsafe — then registers.
+        for i in 0..<15 {
+            try await Task.sleep(for: .milliseconds(100))
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(Double(i))],
+                                                  ofItemAtPath: log.path)
+        }
+        let removeSocket = try makeWineServerSocket(for: paths.steamBottle)
+        defer { removeSocket() }
+        try replaceUserReg(paths, pid: 0x1234)
+        #expect(await task.value)
+    }
+
+    @Test("the readiness wait has a hard ceiling however busy Steam stays")
+    func readinessCeiling() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (session, paths) = make(tmp)
+        try replaceUserReg(paths, pid: 0)
+        session.readinessTimeout = 0.5
+        session.readinessCeiling = 0.6
+        let log = paths.steamBottleClientDir.appendingPathComponent("logs/bootstrap_log.txt")
+        try FileManager.default.createDirectory(at: log.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try Data().write(to: log)
+        let busy = Task {
+            for i in 0..<40 {
+                try? await Task.sleep(for: .milliseconds(100))
+                try? FileManager.default.setAttributes(
+                    [.modificationDate: Date().addingTimeInterval(Double(i))], ofItemAtPath: log.path)
+            }
+        }
+        defer { busy.cancel() }
+        let clock = ContinuousClock()
+        let start = clock.now
+        #expect(await session.ensureRunning() == false)
+        #expect(clock.now - start < .seconds(3))
+    }
+
+    @Test("a game waits for SIGN-IN, not just a running client, and fails closed when it never comes")
+    func gameNeedsASignedInClient() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (session, paths) = make(tmp)
+        let removeSocket = try makeWineServerSocket(for: paths.steamBottle)
+        defer { removeSocket() }
+        try replaceUserReg(paths, pid: 0x1234)      // running (e.g. on the login screen), nobody signed in
+        session.readinessTimeout = 0.3
+        #expect(session.isRunning)
+        #expect(await session.ensureReadyForGame() == .notSignedIn)
+
+        try replaceUserReg(paths, pid: 0x1234, activeUser: 0x0a1b_2c3d)
+        #expect(await session.ensureReadyForGame() == .ready)
+    }
+
+    @Test("a pid left by a killed Steam is cleared before a new client is started")
+    func stalePidClearedBeforeStart() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (session, paths) = make(tmp)
+        try replaceUserReg(paths, pid: 0x1234)      // no wineserver: the pid is a leftover
+        session.readinessTimeout = 0.3
+        // Without the repair the old pid would satisfy readiness at once, before the new client exists.
+        #expect(await session.ensureRunning() == false)
+        #expect(!SteamReadiness.isReady(prefix: paths.steamBottle))
     }
 }

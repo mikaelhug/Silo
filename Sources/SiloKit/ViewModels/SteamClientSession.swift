@@ -15,10 +15,14 @@ public final class SteamClientSession {
 
     /// The in-flight bring-up, so concurrent callers coalesce onto ONE launch instead of each starting Steam.
     private var steamLaunch: Task<Void, Never>?
-    /// Last-resort failsafe (seconds) for the readiness wait so a missing signal can't hang a launch — NOT
-    /// a fixed wait: a cold start resolves the instant Steam registers its `ActiveProcess` (event-driven,
-    /// see `awaitSteamReady`). 0 disables the wait entirely (tests).
-    var readinessTimeout: Double = 20
+    /// Failsafe (seconds of Steam being IDLE) for the readiness wait so a missing signal can't hang a launch
+    /// — NOT a fixed wait: it resolves as soon as `user.reg` shows readiness, and the countdown restarts
+    /// whenever Steam visibly works (`SteamReadiness.lastActivity`), so a slow cold start or a self-update
+    /// is waited out. Longer than the wineserver's ~30 s registry flush, so a client that finished signing
+    /// in (and went quiet) still gets its values onto disk before the wait gives up. 0 disables it (tests).
+    var readinessTimeout: Double = 35
+    /// Hard ceiling (seconds) on the whole readiness wait, however busy Steam stays.
+    var readinessCeiling: Double = 300
     /// The last launch failure message (for the UI), cleared on a successful launch.
     public private(set) var launchError: String?
     /// The real screen's pixel geometry the client's virtual desktop is sized to (see `launchSteamProcess`).
@@ -85,6 +89,18 @@ public final class SteamClientSession {
         // spawn) — not "readiness confirmed", which the failsafe timeout may pre-empt. The readiness WAIT
         // still happened inside `startSteam`, so a game launched next has given Steam its window to register.
         return launchError == nil
+    }
+
+    /// What `ensureReadyForGame` found.
+    enum GameReadiness: Equatable { case ready, notRunning, notSignedIn }
+
+    /// Bring the client up AND wait until it's signed in — what a game's `SteamAPI_Init` needs. A client that
+    /// is merely running (`ensureRunning`: someone opened Steam a moment ago, or it sits on the login screen)
+    /// isn't enough: a game started then finds no signed-in user and quits. Fails closed (`.notSignedIn`)
+    /// when Steam stays up but unsigned past the idle failsafe; `.notRunning` carries `launchError`.
+    func ensureReadyForGame() async -> GameReadiness {
+        guard await ensureRunning() else { return .notRunning }
+        return await awaitSteamReady(until: SteamReadiness.isSignedIn) ? .ready : .notSignedIn
     }
 
     /// Route a `steam://…` URL to the running client, bringing it up first. Throws if the client can't be
@@ -245,46 +261,61 @@ public final class SteamClientSession {
     }
 
     private func startSteam() async {
+        // A pid left by a Steam that was killed would make the readiness wait below pass before the new
+        // client exists. Cleared only while the bottle is down — see `SteamReadiness.clearStalePid`.
+        SteamReadiness.clearStalePid(prefix: bottle.prefix)
         guard await launchSteamProcess() != nil else { return }   // spawned detached; we don't track its PID
         // A returned PID only proves `wine` was exec'd, NOT that Steam came up. Clearing launchError here and
         // ignoring the readiness result meant a client that never registered produced a full 20 s spinner and
         // then a cheerful "Launched <game>." — so record the timeout as the failure it is.
-        if await awaitSteamReady() {
+        if await awaitSteamReady(until: SteamReadiness.isReady) {
             launchError = nil
         } else {
             launchError = "it didn't finish starting up"
         }
     }
 
-    /// Wait until the co-resident Steam client is ready for a game's Steamworks — i.e. it has registered a
-    /// live `ActiveProcess` pid in the prefix's `user.reg` (the exact thing `SteamAPI_Init` reads). Resolves
-    /// the INSTANT that happens via a kqueue watch on `user.reg`: no fixed wait, no polling. The
-    /// `readinessTimeout` is purely a failsafe so a missing signal can't hang a launch — in normal operation
-    /// the event resolves first. Returns immediately when readiness is already present or disabled (tests).
-    /// - Returns: true if Steam actually signalled readiness; false if only the failsafe fired.
+    /// Wait until `ready(prefix)` holds for the co-resident Steam client — `SteamReadiness.isReady` (the
+    /// client registered its `ActiveProcess` pid) to bring Steam up, `isSignedIn` before a game.
+    ///
+    /// Resolves through a kqueue watch on `user.reg` AND a re-read every tick: wine replaces `user.reg`
+    /// (temp file + rename) instead of rewriting it, so a watch holding the old vnode never fires and, on
+    /// its own, left every cold start to the failsafe (measured by the Dino0005/Silo fork). The failsafe
+    /// counts Steam's IDLE time (`readinessTimeout`, see `SteamReadiness.lastActivity`), so a slow sign-in or
+    /// a self-update isn't cut off, under an absolute `readinessCeiling`. Returns immediately when readiness
+    /// is already present or the wait is disabled (tests).
+    /// - Returns: true if readiness was observed; false if only the failsafe ended the wait.
     @discardableResult
-    private func awaitSteamReady() async -> Bool {
+    private func awaitSteamReady(until ready: @escaping @Sendable (URL) -> Bool) async -> Bool {
         guard readinessTimeout > 0 else { return true }
         let prefix = bottle.prefix
-        if SteamReadiness.isReady(prefix: prefix) { return true }
-        let timeout = readinessTimeout
+        let steamDir = bottle.clientDirectory
+        if ready(prefix) { return true }
+        let timeout = readinessTimeout, ceiling = max(readinessCeiling, readinessTimeout)
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let gate = ReadyGate(continuation)
-            // Event-driven: resolve the moment Steam writes its ActiveProcess pid to user.reg.
             gate.watch = FileWatch(url: SteamReadiness.userReg(prefix: prefix)) {
-                if SteamReadiness.isReady(prefix: prefix) { Task { @MainActor in gate.finish() } }
+                if ready(prefix) { Task { @MainActor in gate.finish() } }
             }
-            // Arm-then-check: kqueue is edge-triggered (it fires only on writes AFTER the watch is armed),
-            // so a pid written in the window between the pre-check above and arming here would be missed
-            // and stall the launch on the failsafe. Re-checking once after arming closes that gap.
-            if SteamReadiness.isReady(prefix: prefix) { gate.finish(); return }
-            // Failsafe only — guards against a never-arriving signal (or Steam dying mid-boot).
+            // Arm-then-check: kqueue is edge-triggered, so a write between the pre-check and arming would be
+            // missed. Re-checking once after arming closes that gap.
+            if ready(prefix) { gate.finish(); return }
             gate.failsafe = Task { @MainActor in
-                try? await Task.sleep(for: .seconds(timeout))
+                let tick = min(1.0, timeout / 5)      // scaled, so sub-second timeouts in tests stay quick
+                var seen = SteamReadiness.lastActivity(steamDir: steamDir)
+                var idle = 0.0, total = 0.0
+                while idle < timeout, total < ceiling {
+                    try? await Task.sleep(for: .seconds(tick))
+                    if Task.isCancelled { return }
+                    total += tick
+                    if ready(prefix) { gate.finish(); return }
+                    let now = SteamReadiness.lastActivity(steamDir: steamDir)
+                    if now != seen { seen = now; idle = 0 } else { idle += tick }
+                }
                 gate.finish()
             }
         }
-        return SteamReadiness.isReady(prefix: prefix)   // false ⇒ the failsafe fired, Steam never registered
+        return ready(prefix)   // false ⇒ the failsafe ended the wait
     }
 
     /// Launch the bottle's Steam client (re-applying the steamwebhelper wrapper first); returns the PID,
