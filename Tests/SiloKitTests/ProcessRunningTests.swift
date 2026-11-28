@@ -65,6 +65,28 @@ struct SystemProcessRunnerTests {
         #expect(merged["WINEPREFIX"] == "/p/220")
     }
 
+    @Test("inherited DYLD_LIBRARY_PATH and Core Animation debug switches are dropped; explicit ones survive")
+    func mergedEnvironmentDropsInheritedDebugVars() {
+        let shell = [   // what a Terminal / Xcode-launched Silo inherits
+            "DYLD_LIBRARY_PATH": "/usr/local/lib",
+            "CA_ASSERT_MAIN_THREAD_TRANSACTIONS": "1",
+            "CA_DEBUG_TRANSACTIONS": "1",
+            "HOME": "/Users/x",
+        ]
+        let merged = SystemProcessRunner.mergedEnvironment(["WINEPREFIX": "/p"], inherited: shell)
+        #expect(merged["DYLD_LIBRARY_PATH"] == nil)
+        #expect(merged["CA_ASSERT_MAIN_THREAD_TRANSACTIONS"] == nil)
+        #expect(merged["CA_DEBUG_TRANSACTIONS"] == nil)
+        #expect(merged["HOME"] == "/Users/x")              // the rest of the environment is untouched
+        #expect(merged["WINEPREFIX"] == "/p")
+
+        // A deliberate override (EnvFlags.extra) still reaches the child — these aren't injection vectors.
+        let explicit = SystemProcessRunner.mergedEnvironment(
+            ["DYLD_LIBRARY_PATH": "/debug/lib", "CA_DEBUG_TRANSACTIONS": "1"], inherited: shell)
+        #expect(explicit["DYLD_LIBRARY_PATH"] == "/debug/lib")
+        #expect(explicit["CA_DEBUG_TRANSACTIONS"] == "1")
+    }
+
     @Test("spawnDetached writes child output to the log file")
     func spawnDetached() async throws {
         let tmp = try TempDir()

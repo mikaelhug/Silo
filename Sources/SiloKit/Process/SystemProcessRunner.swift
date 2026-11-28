@@ -75,8 +75,25 @@ public struct SystemProcessRunner: ProcessRunning {
     /// not forced loads), and Silo never legitimately sets a denylisted key, so stripping it is loss-free.
     static let injectionDenylist: Set<String> = ["DYLD_INSERT_LIBRARIES", "DYLD_FORCE_FLAT_NAMESPACE"]
 
-    static func mergedEnvironment(_ overrides: [String: String]) -> [String: String] {
-        var env = ProcessInfo.processInfo.environment
+    /// Dropped from the INHERITED environment only — an explicit override (a user's `EnvFlags.extra`, for
+    /// deliberate debugging) still goes through. They only arrive when Silo itself was started from a shell
+    /// (Terminal, `Scripts/dev.sh`, Xcode), so a Finder launch never had them — but the wine child's
+    /// behaviour shouldn't depend on how Silo was opened:
+    /// - `DYLD_LIBRARY_PATH`: dyld consults it BEFORE the system paths and ahead of the fallback list, so it
+    ///   silently defeats `Silo.siloDyldFallback` (which keeps `/usr/local/lib` out on purpose).
+    /// - Core Animation debug switches (Xcode's shell exports them): D3DMetal configures its `CAMetalLayer`
+    ///   off the main thread, the assertion makes Core Animation `abort()` while holding its transaction
+    ///   lock, and the game's main thread then blocks on it forever — a transparent window.
+    static let inheritedDenylist: Set<String> = [
+        "DYLD_LIBRARY_PATH", "CA_ASSERT_MAIN_THREAD_TRANSACTIONS", "CA_DEBUG_TRANSACTIONS",
+    ]
+
+    static func mergedEnvironment(
+        _ overrides: [String: String],
+        inherited: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [String: String] {
+        var env = inherited
+        for key in inheritedDenylist { env[key] = nil }    // before the overrides → an explicit one wins
         for (key, value) in overrides { env[key] = value }
         for key in injectionDenylist { env[key] = nil }   // applied LAST → also strips a user-set override
         return env
