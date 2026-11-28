@@ -99,6 +99,24 @@ jobs:
           body_path: RELEASE_NOTES.md
           fail_on_unmatched_files: true
 
+  # Redeploy the site AFTER publishing, so its download counter (docs/stats.json, generated at deploy time by
+  # Scripts/gen-stats.sh) already sees the new release. The push of the release commit also deploys the site,
+  # but that run races this one and finds the previous version as "latest". As with Discord below, a
+  # GITHUB_TOKEN-published release fires no release event; workflow_dispatch is the one event GITHUB_TOKEN may
+  # trigger. Dispatched on main, not the tag: the github-pages environment only deploys from main.
+  site:
+    needs: app
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Redeploy the site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run pages.yml --ref main
+
   # Announce on Discord AFTER publishing. A GITHUB_TOKEN-published release does NOT trigger
   # discord-release.yml's release:published event (GitHub suppresses workflow-triggered events to avoid
   # recursion), so call it directly here rather than relying on the event. Runs on cheap ubuntu.
