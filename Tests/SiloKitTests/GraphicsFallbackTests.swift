@@ -155,6 +155,67 @@ struct GraphicsFallbackTests {
                                           backend: .gptk) == .engaged)
     }
 
+    /// The hang the Dino0005/Silo fork measured: a game logging through wine's trace channels writes continuously, the
+    /// kqueue source fires per write, and every event used to enqueue a 64 KB case-insensitive scan on the
+    /// main actor. The queue grew without bound and Silo spun at 98 % CPU. The scan now runs off the main
+    /// actor, coalesced to one per `minimumCheckInterval` — so a flood of writes costs a handful of scans.
+    ///
+    /// Counted, not timed: a main-actor round-trip time is at the mercy of the runner's load.
+    @MainActor
+    @Test("a chatty log does not saturate the main actor")
+    func monitorKeepsTheMainActorResponsiveUnderAFloodOfWrites() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let log = try tmp.write("game.log", "starting…\n")
+        let monitor = GraphicsFallbackMonitor()
+        monitor.start(url: log, backend: .gptk) { }
+        defer { monitor.stop() }
+
+        let writes = 3000
+        let started = ContinuousClock.now
+        let writer = Task.detached {
+            guard let h = try? FileHandle(forWritingTo: log) else { return }
+            h.seekToEndOfFile()
+            let line = Data("00e8:trace:loaddll:build_module Loaded builtin module\n".utf8)
+            for _ in 0..<writes { h.write(line) }
+            try? h.close()
+        }
+        await writer.value
+        let flood = ContinuousClock.now - started
+        // Let the trailing check land (polled, bounded — no fixed sleep to tune).
+        for _ in 0..<200 where monitor.scansPerformed == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: GraphicsFallbackMonitor.minimumCheckInterval * 2)
+
+        // At most one scan per interval while the flood lasted, plus the leading and trailing ones; the old
+        // code ran one per kqueue event. However slow the runner, the ratio holds.
+        let bound = Int(flood / GraphicsFallbackMonitor.minimumCheckInterval) + 3
+        #expect(monitor.scansPerformed >= 1)          // the writes were noticed at all
+        #expect(monitor.scansPerformed <= bound)
+        #expect(monitor.scansPerformed < writes / 10)
+    }
+
+    /// Coalescing must not cost detection: a fallback line written after a burst of noise is still caught.
+    @MainActor
+    @Test("a fallback written after a burst of noise is still detected")
+    func monitorStillCatchesAFallbackAfterNoise() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let log = try tmp.write("game.log", "starting…\n")
+        let monitor = GraphicsFallbackMonitor()
+        let fired = LockedBox(false)
+        monitor.start(url: log, backend: .gptk) { fired.set(true) }
+        defer { monitor.stop() }
+
+        let h = try FileHandle(forWritingTo: log)
+        h.seekToEndOfFile()
+        for _ in 0..<200 { h.write(Data("00e8:trace:loaddll:build_module Loaded builtin\n".utf8)) }
+        h.write(Data("""
+            05c4:err:winediag:wined3d_adapter_create Using the Vulkan renderer for d3d10/11 applications.
+            """.utf8))
+        try? h.close()
+
+        for _ in 0..<400 where !fired.value { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(fired.value)
+    }
+
     @MainActor
     @Test("the monitor releases its kqueue watch after the observation window on a healthy launch (no fd leak)")
     func monitorReleasesWatchAfterWindow() async throws {
