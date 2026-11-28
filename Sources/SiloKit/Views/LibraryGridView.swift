@@ -86,6 +86,9 @@ struct LibraryGridView: View {
             }
             ToolbarItem {
                 Button { openSettings() } label: { Label("Settings", systemImage: "gearshape") }
+                    // A newer release is applied in Settings → General → Updates. The subtitle says so too,
+                    // but the badge marks where to go. "!" rather than a count: there's one thing to do.
+                    .badge(env.updates.updateCheck?.isNewer == true ? Text("!") : nil)
             }
         }
         // A set-up library on a Mac without Rosetta (onboarding has its own step): every launch would fail.
