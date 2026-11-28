@@ -1037,4 +1037,25 @@ struct GameLibraryViewModelTests {
         for _ in 0..<100 where vm.statusMessage != nil { try await Task.sleep(for: .milliseconds(20)) }
         #expect(vm.statusMessage == nil)
     }
+
+    // MARK: - Game Controllers (ported from the Dino0005/Silo fork, b563281)
+
+    @Test("Game Controllers opens wine's joy.cpl in the Steam bottle, and in a manual game's own bottle")
+    func gameControllersPanel() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (vm, fake, paths) = make(tmp)
+        try installSteam(paths)
+
+        await vm.openGameControllers()
+        let steamTool = try #require(fake.invocations.last { $0.detached })
+        #expect(steamTool.arguments == ["control", "joy.cpl"])
+        #expect(steamTool.environment["WINEPREFIX"] == paths.steamBottle.path)
+
+        let game = ManualGame(id: UUID(), name: "Pad Test",
+                              executablePath: tmp.url.appendingPathComponent("game.exe"))
+        await vm.openManualGameControllers(game)
+        let manualTool = try #require(fake.invocations.last { $0.detached })
+        #expect(manualTool.arguments == ["control", "joy.cpl"])
+        #expect(manualTool.environment["WINEPREFIX"] == paths.manualBottle(game.id).path)
+    }
 }

@@ -233,7 +233,7 @@ struct GeneralSettingsView: View {
 }
 
 /// The full control block the Steam bottle renders in Settings — Set up / Launch / Reset login / open log /
-/// Repair (winecfg·regedit·control) / Reveal in Finder.
+/// Repair (winecfg·regedit·control·joy.cpl) / Reveal in Finder.
 struct SteamBottleControls: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(AppEnvironment.self) private var env
@@ -257,6 +257,7 @@ struct SteamBottleControls: View {
                 Button("Wine Config") { Task { await env.openWineTool("winecfg") } }
                 Button("Registry") { Task { await env.openWineTool("regedit") } }
                 Button("Control Panel") { Task { await env.openWineTool("control") } }
+                Button("Game Controllers") { Task { await env.openWineTool("control", arguments: ["joy.cpl"]) } }
             }
             .disabled(env.wineBinary == nil || !bottle.steamInstalled)
         }

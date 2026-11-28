@@ -352,11 +352,17 @@ public final class GameLibraryViewModel {
     }
 
     /// Open `winecfg` for the Steam bottle prefix (prefix-wide, so not per-game).
-    public func openWinecfg() async {
+    public func openWinecfg() async { await openSteamBottleTool("winecfg") }
+
+    /// Open Wine's Game Controllers panel (`control joy.cpl`) for the Steam bottle: see which pads wine
+    /// detects, test buttons/axes, and disable one a game mis-reads (prefix-wide, so not per-game).
+    public func openGameControllers() async { await openSteamBottleTool("control", arguments: ["joy.cpl"]) }
+
+    private func openSteamBottleTool(_ tool: String, arguments: [String] = []) async {
         guard let ctx = try? BottleResolver(paths: paths).steamTool(config: backend) else {
             setStatus("No Wine configured."); return
         }
-        await orchestrator.runWineTool("winecfg", prefix: ctx.prefix, wine: ctx.wineBinary)
+        await orchestrator.runWineTool(tool, arguments: arguments, prefix: ctx.prefix, wine: ctx.wineBinary)
     }
 
     // MARK: - Manual (non-Steam) games — each in its OWN isolated bottle (paths.manualBottle(id))
@@ -597,12 +603,20 @@ public final class GameLibraryViewModel {
     }
 
     /// Open `winecfg` for a manual game's OWN bottle (Windows version, libraries — isolated per game).
-    public func openManualWinecfg(_ game: ManualGame) async {
+    public func openManualWinecfg(_ game: ManualGame) async { await openManualBottleTool(game, "winecfg") }
+
+    /// Open Wine's Game Controllers panel (`control joy.cpl`) in a manual game's OWN bottle — its only way
+    /// to reach it, since each manual game has an isolated prefix.
+    public func openManualGameControllers(_ game: ManualGame) async {
+        await openManualBottleTool(game, "control", arguments: ["joy.cpl"])
+    }
+
+    private func openManualBottleTool(_ game: ManualGame, _ tool: String, arguments: [String] = []) async {
         guard await ensureManualBottle(game.id) else { return }
         guard let ctx = try? BottleResolver(paths: paths).manualTool(game.id, config: backend) else {
             setStatus("No Wine configured."); return
         }
-        await orchestrator.runWineTool("winecfg", prefix: ctx.prefix, wine: ctx.wineBinary)
+        await orchestrator.runWineTool(tool, arguments: arguments, prefix: ctx.prefix, wine: ctx.wineBinary)
     }
 
     /// Remove a manual game's bottle directory off the main actor (it can be large once a game is
