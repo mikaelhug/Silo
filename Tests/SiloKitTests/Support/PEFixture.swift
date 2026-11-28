@@ -118,6 +118,52 @@ enum PEFixture {
         return Data(b)                                             // trailing all-zero descriptor terminates
     }
 
+    /// A 64-bit PE that exports `exports` by name: one `.edata` section (RVA == file offset) holding an
+    /// IMAGE_EXPORT_DIRECTORY, its AddressOfNames table, and the name strings. Exercises
+    /// `WindowsExecutable.exportedNames` and `RuntimeIntegrity`. An empty list writes no export directory.
+    static func withExports(_ exports: [String], machine: UInt16 = 0x8664) -> Data {
+        var b = [UInt8](repeating: 0, count: 0x800)
+        func setU16(_ off: Int, _ v: UInt16) { b[off] = UInt8(v & 0xFF); b[off + 1] = UInt8(v >> 8) }
+        func setU32(_ off: Int, _ v: UInt32) {
+            b[off] = UInt8(v & 0xFF); b[off + 1] = UInt8((v >> 8) & 0xFF)
+            b[off + 2] = UInt8((v >> 16) & 0xFF); b[off + 3] = UInt8((v >> 24) & 0xFF)
+        }
+        func setStr(_ off: Int, _ s: String) { for (i, c) in Array(s.utf8).enumerated() { b[off + i] = c } }
+        b[0] = 0x4D; b[1] = 0x5A                                     // "MZ"
+        let pe = 0x40
+        setU32(0x3C, UInt32(pe))                                    // e_lfanew
+        b[pe] = 0x50; b[pe + 1] = 0x45                              // "PE\0\0"
+        setU16(pe + 4, machine)                                     // COFF Machine
+        setU16(pe + 6, 1)                                           // NumberOfSections
+        let opt = pe + 24
+        let sizeOpt = 112 + 16 * 8                                  // PE32+ body + 16 data directories
+        setU16(pe + 20, UInt16(sizeOpt))                            // SizeOfOptionalHeader
+        setU16(opt, 0x20b)                                          // Magic (PE32+)
+        setU32(opt + 108, 16)                                       // NumberOfRvaAndSizes
+        let dataDirs = opt + 112
+        let exportOff = 0x200
+        if !exports.isEmpty {
+            setU32(dataDirs, UInt32(exportOff))                     // export dir RVA (index 0)
+            setU32(dataDirs + 4, 40)                                // export dir size
+        }
+        let sec = opt + sizeOpt
+        setStr(sec, ".edata")
+        setU32(sec + 8, 0x600)                                      // VirtualSize
+        setU32(sec + 12, UInt32(exportOff))                         // VirtualAddress == PointerToRawData
+        setU32(sec + 16, 0x600)                                     // SizeOfRawData
+        setU32(sec + 20, UInt32(exportOff))                         // PointerToRawData
+        let namesTable = exportOff + 40
+        setU32(exportOff + 24, UInt32(exports.count))               // NumberOfNames
+        setU32(exportOff + 32, UInt32(namesTable))                  // AddressOfNames
+        var nameOff = namesTable + 4 * exports.count
+        for (i, name) in exports.enumerated() {
+            setU32(namesTable + i * 4, UInt32(nameOff))             // name RVA
+            setStr(nameOff, name)                                   // null-terminated (zero-filled buffer)
+            nameOff += name.utf8.count + 1
+        }
+        return Data(b)
+    }
+
     /// Write `data` to a file under `tmp` and return its URL.
     static func write(_ data: Data, into tmp: TempDir, _ name: String) throws -> URL {
         let url = tmp.url.appendingPathComponent(name)

@@ -24,9 +24,23 @@ public struct GraphicsLinker: Sendable {
     /// `nvngx-on-metalfx`, the latter also aliased to its plain name by `activateNVNGX`). Used to select
     /// what to overlay, and as a guard so we never clobber an unrelated wine module should a future GPTK
     /// ship more than its d3d tree.
+    ///
+    /// **Except `d3d10`** (`gptkExcludedStems`). GPTK's `d3d10.dll` is a stub that exports only
+    /// `D3D10CreateDevice`/`D3D10CreateDeviceAndSwapChain` and returns `E_FAIL` (D3DMetal has no D3D10).
+    /// The GPTK overlay writes into the BASE runtime in place, and the base is also what DXVK launches run on
+    /// and what the DXMT clone is copied from. So overlaying the stub replaced wine's full `d3d10`, the
+    /// device plus the effects/reflection API, for every backend. A D3D10.0 game then failed on DXMT and
+    /// DXVK too, and anything importing `D3D10CreateEffectFromMemory` & co. failed to load at all. Skipping
+    /// it costs GPTK nothing: wine's `d3d10` reaches its device through the loaded `dxgi`, which under GPTK
+    /// fails exactly as the stub did. Runtimes overlaid before this exclusion are detected by
+    /// `RuntimeIntegrity` and repaired by re-downloading them.
     static func isGPTKModule(_ name: String) -> Bool {
-        isOverlayModule(name, prefixes: ["d3d", "dxgi", "nv"])
+        let stem = (name.lowercased() as NSString).deletingPathExtension
+        return isOverlayModule(name, prefixes: ["d3d", "dxgi", "nv"]) && !gptkExcludedStems.contains(stem)
     }
+
+    /// GPTK modules that are never overlaid; see `isGPTKModule`.
+    static let gptkExcludedStems: Set<String> = ["d3d10"]
 
     /// GPTK ships its NGX (DLSS→MetalFX) shim under a suffixed, INERT name; nothing looks that name up.
     /// `activateNVNGX` aliases it to the plain `nvngx` a game — or D3DMetal's own `nvapi64` — actually

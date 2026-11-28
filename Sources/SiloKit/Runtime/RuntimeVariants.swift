@@ -70,22 +70,29 @@ public struct RuntimeVariants: Sendable {
 
     // MARK: - Cloning
 
+    /// Where `backend`'s variant clone of the base runtime puts its wine binary — whether or not the clone
+    /// exists yet. Derived from the base binary the same way `prepare` derives it.
+    public static func cloneWineBinary(of baseWine: URL, backend: GraphicsBackend) -> URL {
+        cloneRoot(of: WineRuntimeLayout(wineBinary: baseWine).root, backend: backend)
+            .appendingPathComponent("bin", isDirectory: true)
+            .appendingPathComponent(baseWine.lastPathComponent)
+    }
+
     private func ensureClone(of baseWine: URL, backend: GraphicsBackend) throws -> URL {
         let baseRoot = WineRuntimeLayout(wineBinary: baseWine).root
-        let variantRoot = cloneRoot(of: baseRoot, backend: backend)
+        let variantRoot = Self.cloneRoot(of: baseRoot, backend: backend)
         if !fileManager.fileExists(atPath: variantRoot.path) {
             try fileManager.createDirectory(
                 at: variantRoot.deletingLastPathComponent(), withIntermediateDirectories: true)
             try cloneTree(from: baseRoot, to: variantRoot)
         }
-        return variantRoot.appendingPathComponent("bin", isDirectory: true)
-            .appendingPathComponent(baseWine.lastPathComponent)
+        return Self.cloneWineBinary(of: baseWine, backend: backend)
     }
 
-    private func cloneRoot(of baseRoot: URL, backend: GraphicsBackend) -> URL {
+    private static func cloneRoot(of baseRoot: URL, backend: GraphicsBackend) -> URL {
         baseRoot.deletingLastPathComponent()
             .appendingPathComponent(
-                Self.cloneName(ofBase: baseRoot.lastPathComponent, backend: backend), isDirectory: true)
+                cloneName(ofBase: baseRoot.lastPathComponent, backend: backend), isDirectory: true)
     }
 
     /// Clone `src` into a private staging dir, then publish it to `dst` with an atomic rename — so `dst`

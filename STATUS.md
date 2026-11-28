@@ -3,6 +3,27 @@
 > Updated every iteration. `CLAUDE.md` is the contract; this is the state.
 
 ## Now
+- **🩹 GPTK overlay no longer replaces wine's `d3d10` (2026-11-28; 585 tests green, no Swift warnings).** Follow-up
+  from #9.
+  - **Defect:** `overlayGPTK` copied GPTK's 2-export stub `d3d10.dll` (+ its `d3d10.so` → libd3dshared) over
+    wine's full `d3d10`, IN PLACE in the base runtime. DXVK launches run on the base and the DXMT clone is
+    copied from it, so every backend lost wine's D3D10 device and effects API. Worse than first logged: DXMT
+    forces `d3d10=b` and ships no `d3d10`, so the stub was live there too, and `isD3D10Only` titles route to
+    DXMT, so that routing could never work for a game importing `d3d10.dll`.
+  - **Fix:** `GraphicsLinker.isGPTKModule` excludes the `d3d10` stem (`d3d10_1`/`d3d10core` unaffected). No
+    loss for GPTK: wine's `d3d10` goes through the loaded `dxgi`, which fails under D3DMetal exactly as the
+    stub did.
+  - **Existing runtimes:** `RuntimeIntegrity.needsRepair` flags a base or clone whose 64-bit `d3d10.dll`
+    lacks `D3D10CreateEffectFromMemory` (new `WindowsExecutable.exportedNames`; the PE header walk is now
+    shared with `importedDLLs`). Fails open on a missing/unparsable file. `AppEnvironment` re-probes on every
+    backend-config change; the library shows a "Repair the Wine runtime?" alert. Repair re-downloads the
+    SAME release tag (`RuntimeViewModel.reinstall`, digest-verified, refused while a bottle is live) and
+    drops the clone (`RuntimeManager.removeClones`). The next GPTK launch re-overlays because the `d3d11`
+    witness no longer matches.
+  - ⚠️ **Unverified on-device:** this box has no Silo runtimes any more (`~/Library/Application Support/Silo`
+    is gone), so the export-table probe was tested only on synthetic PEs. Wine's `d3d10.spec` exports
+    `D3D10CreateEffectFromMemory` and STATUS's #9 disassembly found 2 exports in GPTK 4.0b2's stub, but
+    neither file was re-read here. No D3D10.0 game has been run on the repaired runtime.
 - **🐛 [Issue #10](https://github.com/mikaelhug/Silo/issues/10) — Steam won't open after Steam's own client update (2026-11-16; 571 tests green).**
   - **Root cause: `installWebHelperWrapper` inferred what `steamwebhelper.exe` was from whether `_orig` existed.**
     Steam's Nov 12 client update (1788652215 → 1794536281) wrote a NEW genuine webhelper next to the OLD
@@ -53,11 +74,7 @@
     PlayGTAV → Launcher → game chain. The basename key means another game's `Launcher.exe` in the same bottle is
     routed to DXVK too once Rockstar's launcher is installed. First run (launcher not yet installed) still fails
     once; the next launch is routed.
-  - **Follow-up found, not fixed:** the GPTK overlay copies GPTK's 2-export stub `d3d10.dll` over wine's full
-    `d3d10` IN PLACE in the base runtime — which DXVK launches also run on — so a D3D10.0 title under DXVK gets
-    the stub (`D3D10CreateDevice` → E_FAIL) and anything importing the D3D10 effects/reflection API fails to
-    load. Excluding `d3d10.dll` from `isGPTKModule` fixes fresh runtimes; existing ones need wine's original
-    restored (re-download), so it needs its own change.
+  - **Follow-up found here, fixed 2026-11-28** (see the d3d10 entry above): the GPTK overlay's stub `d3d10.dll`.
 - **🐛 [PR #8](https://github.com/mikaelhug/Silo/pull/8) (bryceeppler) — the Steam client's 1440x900 virtual desktop capped
   every co-resident game at 1440x900 (merged 2026-09-30; 539 tests green, zero warnings).** While the client's `explorer /desktop=Silo,<size>` is up, wine reports that desktop as
   the display to every process in the shared bottle — so a ROOTLESS game (the default path) logged

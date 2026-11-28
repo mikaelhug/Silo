@@ -48,9 +48,88 @@ enum WindowsExecutable {
     /// games load Direct3D dynamically via `LoadLibrary`, so absence of a d3d import is NOT proof it doesn't
     /// use one). Memory-maps the file so a large `.exe` isn't read whole.
     static func importedDLLs(of url: URL) -> Set<String> {
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return [] }
+        withPE(url, orElse: []) { pe in
+            var names: Set<String> = []
+            // Import directory = data directory index 1: 20-byte IMAGE_IMPORT_DESCRIPTORs, name RVA at +12.
+            if let importRVA = pe.u32(pe.dataDirs + 8), importRVA != 0, var desc = pe.fileOffset(importRVA) {
+                for _ in 0..<2048 {
+                    guard let origFirstThunk = pe.u32(desc), let nameRVA = pe.u32(desc + 12),
+                          let firstThunk = pe.u32(desc + 16) else { break }
+                    if origFirstThunk == 0, nameRVA == 0, firstThunk == 0 { break }   // terminator
+                    if nameRVA != 0, let off = pe.fileOffset(nameRVA), let name = pe.cString(off) {
+                        names.insert(name.lowercased())
+                    }
+                    desc += 20
+                }
+            }
+            // Delay-load import directory = data directory index 13: 32-byte ImgDelayDescr, name at +4. Modern
+            // linkers store an RVA (grAttrs bit 0 = 1); the legacy format stores a VA → subtract ImageBase.
+            if pe.numDirs > 13, let delayRVA = pe.u32(pe.dataDirs + 13 * 8), delayRVA != 0,
+               var desc = pe.fileOffset(delayRVA) {
+                for _ in 0..<2048 {
+                    guard let attrs = pe.u32(desc), let nameField = pe.u32(desc + 4),
+                          let hmod = pe.u32(desc + 8) else { break }
+                    if attrs == 0, nameField == 0, hmod == 0 { break }   // all-zero terminator
+                    let nameRVA = (attrs & 1) == 1 ? nameField : nameField &- pe.imageBaseLow
+                    if nameRVA != 0, let off = pe.fileOffset(nameRVA), let name = pe.cString(off) {
+                        names.insert(name.lowercased())
+                    }
+                    desc += 32
+                }
+            }
+            return names
+        }
+    }
+
+    /// The names a PE exports by name (case preserved, e.g. `"D3D10CreateDevice"`), from its export
+    /// directory (data directory 0). An empty set is a PE that exports nothing by name. **Nil** means the
+    /// answer is unknown: not a PE, or an export table that doesn't parse. Callers that act on a missing
+    /// export must treat nil as "don't know" and do nothing.
+    static func exportedNames(of url: URL) -> Set<String>? {
+        withPE(url, orElse: nil) { pe -> Set<String>? in
+            guard let exportRVA = pe.u32(pe.dataDirs) else { return nil }
+            if exportRVA == 0 { return [] }
+            // IMAGE_EXPORT_DIRECTORY: NumberOfNames at +24, AddressOfNames (an RVA array of name RVAs) at +32.
+            guard let dir = pe.fileOffset(exportRVA), let count = pe.u32(dir + 24),
+                  let namesRVA = pe.u32(dir + 32) else { return nil }
+            if count == 0 { return [] }
+            guard let table = pe.fileOffset(namesRVA) else { return nil }
+            var names: Set<String> = []
+            for i in 0..<Int(min(count, 65_536)) {
+                guard let nameRVA = pe.u32(table + i * 4), let off = pe.fileOffset(nameRVA),
+                      let name = pe.cString(off) else { return nil }
+                names.insert(name)
+            }
+            return names
+        }
+    }
+
+    // MARK: - Shared PE walk
+
+    /// The parsed PE header pieces the directory walkers share. Only valid inside the `withPE` body that
+    /// produced it: its accessors read the mapped file through a buffer pointer scoped to that call.
+    private struct PEView {
+        let u32: (Int) -> UInt32?
+        /// RVA → file offset via the section table, or nil when no section covers it.
+        let fileOffset: (UInt32) -> Int?
+        /// The NUL-terminated string at a file offset (at most 256 bytes), or nil when empty/out of range.
+        let cString: (Int) -> String?
+        /// File offset of data directory 0 (each entry is an 8-byte RVA + size).
+        let dataDirs: Int
+        /// `NumberOfRvaAndSizes`: how many data directories the header declares.
+        let numDirs: Int
+        /// `ImageBase` for PE32 (0 for PE32+), for the legacy-VA delay-import format.
+        let imageBaseLow: UInt32
+    }
+
+    private struct PESection { let va: UInt32; let vsize: UInt32; let rawSize: UInt32; let rawPtr: UInt32 }
+
+    /// Memory-map `url`, validate the DOS/PE headers, build the section map, and run `body` on it. Returns
+    /// `fallback` when the file can't be read or isn't a PE. Memory-mapped so a large `.exe` isn't read whole.
+    private static func withPE<T>(_ url: URL, orElse fallback: T, _ body: (PEView) -> T) -> T {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return fallback }
         let n = data.count
-        return data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Set<String> in
+        return data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> T in
             func u16(_ off: Int) -> UInt16? {
                 guard off >= 0, off + 2 <= n else { return nil }
                 return UInt16(raw[off]) | (UInt16(raw[off + 1]) << 8)
@@ -62,27 +141,26 @@ enum WindowsExecutable {
             }
             // DOS "MZ" → e_lfanew → PE "PE\0\0".
             guard n >= 0x40, raw[0] == 0x4D, raw[1] == 0x5A, let peOff = u32(0x3C).map(Int.init),
-                  peOff + 24 <= n, u16(peOff) == 0x4550, u16(peOff + 2) == 0 else { return [] }
+                  peOff + 24 <= n, u16(peOff) == 0x4550, u16(peOff + 2) == 0 else { return fallback }
             let numSections = Int(u16(peOff + 6) ?? 0)
             let sizeOptHdr = Int(u16(peOff + 20) ?? 0)
             let optHdr = peOff + 24
-            guard let magic = u16(optHdr) else { return [] }
+            guard let magic = u16(optHdr) else { return fallback }
             // Data directories begin after the fixed optional-header body: 96 bytes (PE32) / 112 (PE32+).
             let dataDirs: Int
             switch magic {
             case 0x10b: dataDirs = optHdr + 96
             case 0x20b: dataDirs = optHdr + 112
-            default: return []
+            default: return fallback
             }
             // Section table (right after the optional header) → RVA→file-offset mapping.
             let sectionsStart = optHdr + sizeOptHdr
-            struct Section { let va: UInt32; let vsize: UInt32; let rawSize: UInt32; let rawPtr: UInt32 }
-            var sections: [Section] = []
+            var sections: [PESection] = []
             for i in 0..<min(numSections, 96) {
                 let s = sectionsStart + i * 40
                 guard let va = u32(s + 12), let vsize = u32(s + 8),
                       let rawSize = u32(s + 16), let rawPtr = u32(s + 20) else { break }
-                sections.append(Section(va: va, vsize: vsize, rawSize: rawSize, rawPtr: rawPtr))
+                sections.append(PESection(va: va, vsize: vsize, rawSize: rawSize, rawPtr: rawPtr))
             }
             func fileOffset(_ rva: UInt32) -> Int? {
                 for s in sections {
@@ -93,45 +171,19 @@ enum WindowsExecutable {
                 }
                 return nil
             }
-            func cString(at off: Int, max: Int = 256) -> String? {
+            func cString(_ off: Int) -> String? {
                 guard off >= 0, off < n else { return nil }
                 var bytes: [UInt8] = []
                 var i = off
-                while i < n, raw[i] != 0, bytes.count < max { bytes.append(raw[i]); i += 1 }
+                while i < n, raw[i] != 0, bytes.count < 256 { bytes.append(raw[i]); i += 1 }
                 return bytes.isEmpty ? nil : String(decoding: bytes, as: UTF8.self)
             }
-            // NumberOfRvaAndSizes gates which data directories exist (index 13 only if > 13); ImageBase (PE32)
-            // backs the legacy-VA delay-import fallback below.
+            // NumberOfRvaAndSizes gates which data directories exist; ImageBase (PE32) backs the legacy-VA
+            // delay-import fallback.
             let numDirs = Int(u32(magic == 0x10b ? optHdr + 92 : optHdr + 108) ?? 0)
             let imageBaseLow = magic == 0x10b ? (u32(optHdr + 28) ?? 0) : 0
-
-            var names: Set<String> = []
-            // Import directory = data directory index 1: 20-byte IMAGE_IMPORT_DESCRIPTORs, name RVA at +12.
-            if let importRVA = u32(dataDirs + 8), importRVA != 0, var desc = fileOffset(importRVA) {
-                for _ in 0..<2048 {
-                    guard let origFirstThunk = u32(desc), let nameRVA = u32(desc + 12),
-                          let firstThunk = u32(desc + 16) else { break }
-                    if origFirstThunk == 0, nameRVA == 0, firstThunk == 0 { break }   // terminator
-                    if nameRVA != 0, let off = fileOffset(nameRVA), let name = cString(at: off) {
-                        names.insert(name.lowercased())
-                    }
-                    desc += 20
-                }
-            }
-            // Delay-load import directory = data directory index 13: 32-byte ImgDelayDescr, name at +4. Modern
-            // linkers store an RVA (grAttrs bit 0 = 1); the legacy format stores a VA → subtract ImageBase.
-            if numDirs > 13, let delayRVA = u32(dataDirs + 13 * 8), delayRVA != 0, var desc = fileOffset(delayRVA) {
-                for _ in 0..<2048 {
-                    guard let attrs = u32(desc), let nameField = u32(desc + 4), let hmod = u32(desc + 8) else { break }
-                    if attrs == 0, nameField == 0, hmod == 0 { break }   // all-zero terminator
-                    let nameRVA = (attrs & 1) == 1 ? nameField : nameField &- imageBaseLow
-                    if nameRVA != 0, let off = fileOffset(nameRVA), let name = cString(at: off) {
-                        names.insert(name.lowercased())
-                    }
-                    desc += 32
-                }
-            }
-            return names
+            return body(PEView(u32: u32, fileOffset: fileOffset, cString: cString,
+                               dataDirs: dataDirs, numDirs: numDirs, imageBaseLow: imageBaseLow))
         }
     }
 }

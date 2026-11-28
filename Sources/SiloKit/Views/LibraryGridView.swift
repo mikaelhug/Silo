@@ -16,6 +16,8 @@ struct LibraryGridView: View {
     @AppStorage("onboardingDone") private var onboardingDone = false
     /// "Not Now" on the Rosetta prompt — per app session, so it asks again next launch.
     @ViewState private var rosettaPromptDismissed = false
+    /// "Not Now" on the wine-runtime repair prompt — per app session, like the Rosetta prompt.
+    @ViewState private var wineRepairPromptDismissed = false
 
     var body: some View {
         @Bindable var lib = env.gameLibrary
@@ -57,6 +59,20 @@ struct LibraryGridView: View {
             Button("Not Now", role: .cancel) {}
         } message: {
             if let message = env.rosettaMessage { Text(message) }
+        }
+        // A runtime damaged by an older GPTK overlay: DirectX 10 games fail on every backend until it's
+        // re-downloaded (RuntimeIntegrity).
+        .alert("Repair the Wine runtime?", isPresented: Binding(
+            get: { showLibrary && env.didBootstrap && env.rosettaReady && env.wineRuntimeNeedsRepair
+                && !env.wineRepairing && !wineRepairPromptDismissed },
+            // Only "Not Now" dismisses for the session: after "Repair" the prompt hides while it runs and
+            // comes back with the reason if the repair failed.
+            set: { _ in })) {
+            Button("Repair") { env.startWineRepair() }
+            Button("Not Now", role: .cancel) { wineRepairPromptDismissed = true }
+        } message: {
+            Text(env.wineRepairMessage ?? "An earlier version of Silo overwrote part of the Wine runtime, which "
+                 + "breaks DirectX 10 games. Repairing downloads it again (about 250 MB).")
         }
         .sheet(isPresented: $showAddGame) { AddGameSheet() }
         .sheet(item: $settingsTarget) { GameSettingsSheet(game: $0) }

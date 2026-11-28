@@ -201,11 +201,19 @@ absent from `versions.env`). **Nothing in `Sources/` hard-codes a GPTK version**
 `GPTKImporter.runtimeName(forDMG:)` derives `GPTK-<version>` from the DMG filename, `installed()` validates
 by *layout* (`lib/wine/x86_64-windows` + `lib/external/D3DMetal.framework`, and NO wine binary — the only
 thing distinguishing a GPTK tree from an already-overlaid wine runtime), and `overlayGPTK` selects modules by
-prefix (`d3d`/`dxgi`/`nv`), never by name list. So a new GPTK drops in with zero code — verified end-to-end
+prefix (`d3d`/`dxgi`/`nv`, **minus `d3d10`** — see below), never by name list. So a new GPTK drops in with zero code — verified end-to-end
 against the real `4.0_beta_2` dmg. Two consequences worth knowing:
 - **`overlayGPTK` refreshes on a version change** because it byte-compares a witness (`d3d11.dll`) before
   skipping, and copies the witness *last* so a mid-copy failure re-does the whole set next launch. Re-running
-  the same GPTK is a true no-op; a different one re-overlays all 12 modules + `lib/external`.
+  the same GPTK is a true no-op; a different one re-overlays every selected module + `lib/external`.
+- **GPTK's `d3d10.dll` is NEVER overlaid** (`GraphicsLinker.gptkExcludedStems`, 2026-11-28). It is a
+  2-export `E_FAIL` stub, and the GPTK overlay writes the BASE runtime in place, which DXVK launches run on and
+  the DXMT clone is copied from. Overlaying it removed wine's real `d3d10` (device + effects API) for every
+  backend, so D3D10.0 titles failed on DXMT/DXVK too. Runtimes damaged before the exclusion are detected by
+  `RuntimeIntegrity` (the 64-bit `d3d10.dll` lacks the `D3D10CreateEffectFromMemory` export, in the base or a
+  clone) and the library prompts to repair: `RuntimeViewModel.reinstall` re-downloads the SAME release tag
+  (keeps the DXMT pairing) and `RuntimeManager.removeClones` drops the clone so it re-derives from the clean
+  base. The original file can't be restored locally: `replace` deleted it and the install archive is gone.
 - **Switching the default GPTK re-probes every learned backend.** `learnedUnderRuntime` is compared against
   `BackendConfig.gptkRuntimeName`, so a new install invalidates every reactive GPTK→DXMT/DXVK downgrade and
   those titles retry GPTK once. Intended — a new D3DMetal may fix them — but it is not silent-free: expect

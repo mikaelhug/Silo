@@ -161,6 +161,7 @@ public final class AppEnvironment {
 
     /// Fan out a backend-config change to the view models that depend on it.
     private func applyBackend(_ config: BackendConfig) {
+        refreshWineIntegrity(config)
         gameLibrary.updateBackend(config)
         // The Steam client runs on the base wine (CEF; a co-resident game picks the variant runtime).
         // updateWine on the bottle VM also updates its session's wine.
@@ -279,6 +280,50 @@ public final class AppEnvironment {
             rosettaReady = rosettaProbe()
             rosettaMessage = error.localizedDescription
         }
+    }
+
+    // MARK: - Wine runtime repair (a pre-0.5.3 GPTK overlay stubbed wine's d3d10 — see RuntimeIntegrity)
+
+    /// The default wine runtime (or a clone derived from it) carries GPTK's stub `d3d10.dll`, so D3D10
+    /// games fail on every backend until it's re-downloaded. Only raised when the runtime has a name to
+    /// re-download by.
+    public private(set) var wineRuntimeNeedsRepair = false
+    public private(set) var wineRepairing = false
+    /// Why the last repair attempt failed, shown on the repair prompt; nil after a success.
+    public private(set) var wineRepairMessage: String?
+
+    /// Re-probe the configured wine runtime. One small file read per tree, so it's cheap to run on every
+    /// backend-config change: switching to a fresh runtime clears the prompt at once.
+    private func refreshWineIntegrity(_ config: BackendConfig) {
+        guard let wine = config.wineBinaryPath, config.wineRuntimeName != nil else {
+            wineRuntimeNeedsRepair = false
+            return
+        }
+        wineRuntimeNeedsRepair = RuntimeIntegrity.needsRepair(wineBinary: wine)
+    }
+
+    /// Re-download the default wine runtime (same release) and drop its stale clones. Refused, with the
+    /// reason as the message, while a game or Steam is running in a bottle.
+    public func repairWineRuntime() async {
+        guard !wineRepairing else { return }
+        wineRepairing = true
+        await runWineRepair()
+    }
+
+    /// `repairWineRuntime` for a button: flips `wineRepairing` before returning, so a prompt gated on it
+    /// hides in the same update instead of re-presenting until the task gets scheduled.
+    public func startWineRepair() {
+        guard !wineRepairing else { return }
+        wineRepairing = true
+        Task { await runWineRepair() }
+    }
+
+    private func runWineRepair() async {
+        defer { wineRepairing = false }
+        guard let name = backendSettings.config.wineRuntimeName else { return }
+        let repaired = await runtime.reinstall(name)
+        refreshWineIntegrity(backendSettings.config)
+        wineRepairMessage = repaired && !wineRuntimeNeedsRepair ? nil : runtime.statusMessage
     }
 
     // MARK: - Setup readiness (drives the Library onboarding)

@@ -147,25 +147,8 @@ public final class RuntimeViewModel {
         defer { isInstalling = false }
         do {
             // The repo also hosts the app's own `v*` releases (and the other runtime kinds), so the kind picks
-            // its own newest release — and we PAGE until we find it. A single page silently broke as soon as
-            // enough app releases stacked above the newest runtime tag (it sinks with every app release), so
-            // onboarding would have started failing with "No <kind> build published yet." on a repo that had
-            // the runtime published all along.
-            var release: GitHubRelease?
-            for page in 1...Self.maxReleasePages {
-                // Page 1 failing is a real "can't reach GitHub" and propagates. A LATER page failing is not
-                // worth discarding the search over — stop and use what we have, rather than turning a blip on
-                // page 3 into an install failure.
-                let batch: [GitHubRelease]
-                if page == 1 {
-                    batch = try await manager.availableReleases(repo: repo, limit: kind.releaseLimit, page: 1)
-                } else if let more = try? await manager.availableReleases(
-                    repo: repo, limit: kind.releaseLimit, page: page) {
-                    batch = more
-                } else { break }
-                if batch.isEmpty { break }                    // ran off the end of the release list
-                if let found = kind.pickRelease(batch) { release = found; break }
-            }
+            // its own newest release, paging until it's found (see `findRelease`).
+            let release = try await findRelease(kind.pickRelease)
             guard let release else {
                 statusMessage = "No \(kind.noun) build published yet."
                 return
@@ -201,6 +184,57 @@ public final class RuntimeViewModel {
                 ?? "Installed \(release.version)."
         } catch {
             statusMessage = "Couldn't install: \((error as NSError).localizedDescription)"
+        }
+    }
+
+    /// Walk the repo's releases page by page and return the first one `pick` selects from a page. Paging is
+    /// load-bearing: the repo also hosts the app's own `v*` releases (and the other runtime kinds), and a
+    /// single page silently broke as soon as enough app releases stacked above the newest runtime tag (it
+    /// sinks with every app release). Page 1 failing is a real "can't reach GitHub" and throws; a LATER
+    /// page failing ends the search with what was found, rather than turning a blip on page 3 into a failure.
+    private func findRelease(_ pick: ([GitHubRelease]) -> GitHubRelease?) async throws -> GitHubRelease? {
+        for page in 1...Self.maxReleasePages {
+            let batch: [GitHubRelease]
+            if page == 1 {
+                batch = try await manager.availableReleases(repo: repo, limit: kind.releaseLimit, page: 1)
+            } else if let more = try? await manager.availableReleases(
+                repo: repo, limit: kind.releaseLimit, page: page) {
+                batch = more
+            } else { break }
+            if batch.isEmpty { break }                    // ran off the end of the release list
+            if let found = pick(batch) { return found }
+        }
+        return nil
+    }
+
+    /// Re-download the release an installed runtime came from (its tag is the install's name) and replace
+    /// the tree with it, then drop any variant clone copied from the old tree. This is the repair for a
+    /// runtime whose files were damaged in place (`RuntimeIntegrity`): the SAME version comes back, so a
+    /// DXMT build matched to it stays matched. Returns whether the reinstall completed.
+    @discardableResult
+    public func reinstall(_ name: String) async -> Bool {
+        guard !isInstalling else { return false }
+        if let reason = blockedReason?() { statusMessage = reason; return false }
+        isInstalling = true
+        defer { isInstalling = false }
+        do {
+            guard let release = try await findRelease({ $0.first { $0.tagName == name } }),
+                  let asset = RuntimeManager.preferredAsset(release) else {
+                statusMessage = "Couldn't find the \(kind.noun) release \(name) to re-download. "
+                    + "Install the latest \(kind.noun) instead."
+                return false
+            }
+            statusMessage = "Downloading \(release.version)… \(kind.downloadHint)"
+            _ = try await kind.install(release.tagName, asset.browserDownloadUrl, repo == Silo.wineRepo)
+            try await manager.removeClones(ofBase: release.tagName)
+            await refresh()
+            let warning = await manager.lastHardeningIssue
+            statusMessage = warning.map { "Reinstalled \(release.version) — ⚠️ \($0)" }
+                ?? "Reinstalled \(release.version)."
+            return true
+        } catch {
+            statusMessage = "Couldn't reinstall: \((error as NSError).localizedDescription)"
+            return false
         }
     }
 

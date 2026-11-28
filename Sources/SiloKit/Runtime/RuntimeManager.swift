@@ -360,9 +360,18 @@ public actor RuntimeManager {
     public func remove(name: String) throws {
         let dir = paths.runtimesDir.appendingPathComponent(name, isDirectory: true)
         if fileManager.fileExists(atPath: dir.path) { try fileManager.removeItem(at: dir) }
+        try removeClones(ofBase: name)
+    }
+
+    /// Remove every secondary-backend variant clone (`<name>-dxmt`) derived from the runtime `name`, leaving
+    /// the runtime itself. A clone is never refreshed from its base once it exists, so after the base is
+    /// replaced (a repair re-download) the old clone must go or it keeps serving the old tree. The next
+    /// launch that needs one re-clones from the current base.
+    public func removeClones(ofBase name: String) throws {
+        let safe = try Self.requireSafeComponent(name)
         for backend in GraphicsBackend.allCases where backend != .gptk {
             let clone = paths.runtimesDir.appendingPathComponent(
-                RuntimeVariants.cloneName(ofBase: name, backend: backend), isDirectory: true)
+                RuntimeVariants.cloneName(ofBase: safe, backend: backend), isDirectory: true)
             if fileManager.fileExists(atPath: clone.path) { try fileManager.removeItem(at: clone) }
         }
     }
