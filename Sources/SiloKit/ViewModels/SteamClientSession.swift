@@ -192,6 +192,15 @@ public final class SteamClientSession {
             try? await Task.sleep(for: .milliseconds(500)); waited += 0.5
         }
         if orchestrator.isRunning(pid: pid) { orchestrator.terminate(pid: pid) }
+        // The tracked pid isn't the whole client: the updater re-execs a copy Silo never spawned (see above),
+        // so after a timed-out warm-up a steam.exe + wineserver could survive setup and the next Open Steam
+        // started another. `forceQuit` kills by image name, which catches it — only as a fallback, since the
+        // graceful `-shutdown` lets Steam flush its config. (The bottle reads live only while a wineserver
+        // really holds its lock, so this doesn't fire on leftovers.)
+        if WineServerProbe.isLive(prefix: bottle.prefix) {
+            await bottle.forceQuit(wine: wine)
+            try? await Task.sleep(for: .seconds(warmUpForceQuitSettle))   // let the wineserver reap them
+        }
     }
 
     /// Bring the (already-downloaded) client fully up ONCE so it creates its runtime CEF dir (cef.win64,

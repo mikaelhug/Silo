@@ -203,6 +203,27 @@ struct SteamClientSessionTests {
         #expect(phases.contains(.finishing))
     }
 
+    @Test("a warm-up that times out force-quits whatever is still alive in the bottle")
+    func warmUpTimeoutForceQuitsLeftovers() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (session, fake, paths) = makeWarmUp(tmp)
+        session.warmUpTimeout = 0.05              // never commits → the failsafe path
+        let removeSocket = try makeWineServerSocket(for: paths.steamBottle)   // a re-exec'd client lives on
+        defer { removeSocket() }
+        await session.warmUpUpdate { _ in }
+        #expect(fake.invocations.contains { $0.arguments.contains("-shutdown") })   // graceful first
+        #expect(fake.invocations.contains { $0.arguments.contains("taskkill") })    // then by image name
+    }
+
+    @Test("a timed-out warm-up whose bottle is already down doesn't force-quit")
+    func warmUpTimeoutQuietBottle() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (session, fake, _) = makeWarmUp(tmp)
+        session.warmUpTimeout = 0.05
+        await session.warmUpUpdate { _ in }
+        #expect(!fake.invocations.contains { $0.arguments.contains("taskkill") })
+    }
+
     @Test("warmUpUpdate is a no-op when the client is already fully downloaded")
     func warmUpNoOpWhenPresent() async throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
