@@ -69,7 +69,9 @@ struct BackendReportTests {
 
         print("\n=== What actually happened on the last launch of each game ===")
         for log in logs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent })
-        where log.pathExtension == "log" && !log.lastPathComponent.hasPrefix("steam-bottle") {
+        where log.pathExtension == "log" && !log.lastPathComponent.hasPrefix("steam-bottle")
+            // Skip the rotated history (`<id>.1.log` …): only the last launch is reported.
+            && Int(log.deletingPathExtension().pathExtension) == nil {
             // A game wrapped in `explorer /desktop=` logs nothing of its own here — the child's output does
             // not reach Silo's log (measured: 39 KB of wine output, zero DXVK lines). DXVK still writes its
             // OWN log beside this one, so fold that in rather than reporting a working game as `unknown`.
