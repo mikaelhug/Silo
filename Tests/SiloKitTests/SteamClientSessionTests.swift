@@ -436,19 +436,56 @@ struct SteamClientSessionTests {
         #expect(clock.now - start < .seconds(3))
     }
 
-    @Test("a game waits for SIGN-IN, not just a running client, and fails closed when it never comes")
-    func gameNeedsASignedInClient() async throws {
+    @Test("Play never refuses on the inferred sign-in signal: a settled, unsigned client launches at once")
+    func playFailsOpenOnASettledClient() async throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
         let (session, paths) = make(tmp)
         let removeSocket = try makeWineServerSocket(for: paths.steamBottle)
         defer { removeSocket() }
-        try replaceUserReg(paths, pid: 0x1234)      // running (e.g. on the login screen), nobody signed in
-        session.readinessTimeout = 0.3
+        try replaceUserReg(paths, pid: 0x1234)      // running, no ActiveUser (login screen, or never written)
+        session.readinessTimeout = 10               // a wait would be obvious
         #expect(session.isRunning)
-        #expect(await session.ensureReadyForGame() == .notSignedIn)
+        let clock = ContinuousClock()
+        let start = clock.now
+        #expect(await session.ensureReadyForGame())
+        #expect(clock.now - start < .seconds(2))    // nothing visibly signing in → no wait (as before 0.6)
+    }
 
+    @Test("Play waits while Steam is visibly signing in, and goes as soon as it's signed in")
+    func playWaitsForAnInProgressSignIn() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (session, paths) = make(tmp)
+        let removeSocket = try makeWineServerSocket(for: paths.steamBottle)
+        defer { removeSocket() }
+        try replaceUserReg(paths, pid: 0x1234)
+        let log = paths.steamBottleClientDir.appendingPathComponent("logs/webhelper.txt")
+        try FileManager.default.createDirectory(at: log.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try Data("signing in".utf8).write(to: log)  // Steam touched its files just now
+        session.readinessTimeout = 10
+
+        let task = Task { await session.ensureReadyForGame() }
+        try await Task.sleep(for: .milliseconds(300))
         try replaceUserReg(paths, pid: 0x1234, activeUser: 0x0a1b_2c3d)
-        #expect(await session.ensureReadyForGame() == .ready)
+        let clock = ContinuousClock()
+        let start = clock.now
+        #expect(await task.value)
+        #expect(clock.now - start < .seconds(5))    // resolved by the sign-in, not the 10 s failsafe
+    }
+
+    @Test("a sign-in that never completes ends on the failsafe and still launches")
+    func playLaunchesAfterTheFailsafe() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (session, paths) = make(tmp)
+        let removeSocket = try makeWineServerSocket(for: paths.steamBottle)
+        defer { removeSocket() }
+        try replaceUserReg(paths, pid: 0x1234)
+        let log = paths.steamBottleClientDir.appendingPathComponent("logs/webhelper.txt")
+        try FileManager.default.createDirectory(at: log.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try Data("busy".utf8).write(to: log)
+        session.readinessTimeout = 0.3
+        #expect(await session.ensureReadyForGame())
     }
 
     @Test("a pid left by a killed Steam is cleared before a new client is started")

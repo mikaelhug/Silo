@@ -91,16 +91,32 @@ public final class SteamClientSession {
         return launchError == nil
     }
 
-    /// What `ensureReadyForGame` found.
-    enum GameReadiness: Equatable { case ready, notRunning, notSignedIn }
+    /// How recently Steam must have touched its files to count as still starting up / signing in (seconds).
+    var signInActivityWindow: Double = 10
 
-    /// Bring the client up AND wait until it's signed in — what a game's `SteamAPI_Init` needs. A client that
-    /// is merely running (`ensureRunning`: someone opened Steam a moment ago, or it sits on the login screen)
-    /// isn't enough: a game started then finds no signed-in user and quits. Fails closed (`.notSignedIn`)
-    /// when Steam stays up but unsigned past the idle failsafe; `.notRunning` carries `launchError`.
-    func ensureReadyForGame() async -> GameReadiness {
-        guard await ensureRunning() else { return .notRunning }
-        return await awaitSteamReady(until: SteamReadiness.isSignedIn) ? .ready : .notSignedIn
+    /// Bring the client up, and while it is still SIGNING IN, wait for that too — a game started a moment
+    /// too early finds no signed-in user in `SteamAPI_Init` and quits. Returns false only when the client
+    /// couldn't be started (`launchError` says why).
+    ///
+    /// **Fails open, by design.** "Signed in" is inferred (`SteamReadiness.isSignedIn`: an `ActiveUser` next
+    /// to the pid), and a gate in front of Play built on an inferred signal must never refuse — 0.4.5's
+    /// guessed sign-in gate refused EVERY launch on installs that lacked its marker (a727ef2). So the wait
+    /// only happens while Steam is visibly busy (just launched, or touched its files within
+    /// `signInActivityWindow`); a settled client that shows no user (login screen, or a setup that never
+    /// writes `ActiveUser`) launches the game at once, exactly as before, and a sign-in that never completes
+    /// ends on the idle failsafe and launches anyway.
+    func ensureReadyForGame() async -> Bool {
+        let wasRunning = isRunning
+        guard await ensureRunning() else { return false }
+        guard readinessTimeout > 0, !SteamReadiness.isSignedIn(prefix: bottle.prefix) else { return true }
+        if wasRunning, !steamRecentlyActive() { return true }
+        await awaitSteamReady(until: SteamReadiness.isSignedIn)
+        return true
+    }
+
+    private func steamRecentlyActive() -> Bool {
+        guard let last = SteamReadiness.lastActivity(steamDir: bottle.clientDirectory) else { return false }
+        return Date().timeIntervalSince(last) < signInActivityWindow
     }
 
     /// Route a `steam://…` URL to the running client, bringing it up first. Throws if the client can't be

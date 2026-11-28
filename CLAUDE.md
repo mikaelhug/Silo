@@ -37,7 +37,9 @@ check that some process still HOLDS its `lock` file. The socket alone outlives a
 server, which made that bottle read live forever; an unanswerable lock query stays "live" (moving a prefix
 under a live server corrupts it). "Steam is up" = `SteamReadiness.isReady` (an `ActiveProcess` pid); "ready
 for a game" = `isSignedIn` (pid AND `ActiveUser`), which `play` waits for via
-`SteamClientSession.ensureReadyForGame` (fails closed with a "sign in" message). The readiness wait re-reads
+`SteamClientSession.ensureReadyForGame` ONLY while Steam is visibly busy, and **fails open**. A gate in front
+of Play built on an inferred signal must never refuse (0.4.5's guessed sign-in gate refused every launch,
+a727ef2). The readiness wait re-reads
 `user.reg` on a tick (wine REPLACES the file, so a kqueue watch alone never fires), counts Steam's IDLE
 time rather than elapsed time, and a stale pid left by a killed Steam is zeroed before a launch, only while
 the bottle is down. Only the first-run warm-up still uses `isRunning`/`terminate` on a transient local PID

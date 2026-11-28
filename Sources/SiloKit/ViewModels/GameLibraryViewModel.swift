@@ -298,15 +298,9 @@ public final class GameLibraryViewModel {
             if !session.isRunning || session.isLaunching {
                 setStatus("Starting Steam for \(game.name)…", sticky: true)
             }
-            switch await session.ensureReadyForGame() {
-            case .ready:
-                break
-            case .notRunning:
+            guard await session.ensureReadyForGame() else {
                 let why = session.launchError.map { ": \($0)" } ?? ""
                 setStatus("\(game.name) needs Steam, which couldn't start\(why).")
-                return
-            case .notSignedIn:
-                setStatus("\(game.name) needs Steam to be signed in — sign in to Steam, then press Play again.")
                 return
             }
             // PERSIST the virtual-desktop decision before launching. Deriving it from the previous log

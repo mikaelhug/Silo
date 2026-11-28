@@ -1910,7 +1910,7 @@ upstream commit is in brackets.
 | 7c0a2da-style test hardening | adapted [4530052] | DX8 control case polled instead of a fixed 200 ms beat (flaked under load). |
 | ca2cf2a keep last 5 launch logs | adopted [8ebf8c5] | Backend report skips rotated logs. |
 | 9314f46 + daaadd6 strip inherited DYLD_LIBRARY_PATH / CA debug vars | adapted [0981027] | Inherited-only denylist, so `EnvFlags.extra` still wins. |
-| 2f00796, 05864d2, ae339af, b1869d8 Steam readiness | adapted [24582a0] | Rename-blind kqueue, elapsed-time failsafe, stale pid. Adapted: fail-closed "sign in" for Play, Open Steam waits for the process only, 300 s ceiling, 35 s idle window. ⚠️ `ActiveUser` semantics need on-device proof (offline mode). |
+| 2f00796, 05864d2, ae339af, b1869d8 Steam readiness | adapted [24582a0] | Rename-blind kqueue, elapsed-time failsafe, stale pid. Adapted: Play waits for sign-in only while Steam is visibly busy and **fails open** (the a727ef2 lesson: never gate Play on an inferred signal); Open Steam waits for the process only; 300 s ceiling, 35 s idle window. ⚠️ `ActiveUser` semantics need on-device proof (offline mode). |
 | a33bd3d warm-up force-quit fallback | adopted [3d1d33c] | Re-exec'd client survived a timed-out warm-up. |
 | ff2821d (patch only) DXMT 0001 Xcode 27 atomic_fetch_add + apply loop | adopted [fecab93] | Next DXMT CI build on xcode-27 would fail. Applies to v0.72 (checked); compile is CI-only. |
 | 3aab656 release.yml dispatches pages.yml | adopted [c2e2db1] | Download counter showed the previous version. |
