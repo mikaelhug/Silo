@@ -32,9 +32,16 @@ the wine loader directly.
 **Process lifecycle (Phase 4):** Silo launches games + the Steam client **detached** and never owns their
 lifecycle — quitting Silo leaves them running (like CrossOver); there is NO per-game Stop button, PID
 tracking, exit observation, or kill-on-quit. Bottle liveness (the move/self-update corruption guard) is
-PID-free via `WineServerProbe` (the wineserver socket, keyed by the prefix's dev+inode — catches crash
-orphans too). "Steam is up" = `SteamReadiness.isReady`. Only the first-run warm-up still uses
-`isRunning`/`terminate` on a transient local PID (setup plumbing).
+PID-free via `WineServerProbe`: the wineserver's socket (keyed by the prefix's dev+inode) AND an `F_GETLK`
+check that some process still HOLDS its `lock` file. The socket alone outlives a `kill -9`'d or crashed
+server, which made that bottle read live forever; an unanswerable lock query stays "live" (moving a prefix
+under a live server corrupts it). "Steam is up" = `SteamReadiness.isReady` (an `ActiveProcess` pid); "ready
+for a game" = `isSignedIn` (pid AND `ActiveUser`), which `play` waits for via
+`SteamClientSession.ensureReadyForGame` (fails closed with a "sign in" message). The readiness wait re-reads
+`user.reg` on a tick (wine REPLACES the file, so a kqueue watch alone never fires), counts Steam's IDLE
+time rather than elapsed time, and a stale pid left by a killed Steam is zeroed before a launch, only while
+the bottle is down. Only the first-run warm-up still uses `isRunning`/`terminate` on a transient local PID
+(setup plumbing).
 
 **Desktop shortcuts (`silo://` deep links, re-added 2026-07-14):** a game's tile menu → *Create Desktop
 Shortcut* writes a tiny `LSUIElement` agent `.app` (`GameShortcut`, per-game bundle id, sanitized filename)
@@ -81,7 +88,10 @@ the default), **DXMT** (3Shain's, D3D10/11 → Metal directly, the fallback for 
 can't run, e.g. Overcooked 2), and **DXVK** (`doitsujin/dxvk`, D3D9/10/11 → Vulkan → the runtime's bundled
 MoltenVK → Metal). DXMT `v0.72` — the **exact version CrossOver 26 bundles** — is built from its upstream
 (`3Shain/dxmt`, pinned in `versions.env`) **against the CrossOver Wine** via `Scripts/build-dxmt.sh` /
-`build-dxmt.yml` (needs full Xcode's Metal toolchain + the wine install for `winemetal.so`).
+`build-dxmt.yml` (needs full Xcode's Metal toolchain + the wine install for `winemetal.so`). Both apply
+`Scripts/dxmt-patches/*.patch` on top of the tag and stop if one doesn't apply. `0001` is the upstream
+backport that lets v0.72's Metal shaders compile with Xcode 27's toolchain; drop it once `DXMT_VERSION`
+includes DXMT 06065754af.
 
 **DXVK is the DirectX 9 backend AND the broad-compat fallback** — GPTK doesn't translate DX9 at all and DXMT
 is D3D10/11-only, so a DX9 title had NO backend (it black-screened on wined3d). DXVK fills that gap, exactly
@@ -229,6 +239,11 @@ exist, so no fakedll placeholder is ever created for either name and the `=b` ov
 bind** (the same trap `installDXMTPrefixLoaders` documents for `winemetal`; CrossOver's bottles carry 1 KB
 stubs for both). Because those files then persist in the SHARED prefix, the coherence rule extends to them:
 GPTK claims `nvapi64,nvngx=b`, DXMT and DXVK **disable** them (`=`). GPTK is 64-bit only, so `system32` only.
+**DXMT and DXVK also disable `d3d12,d3d12core`** (2026-11-28). The GPTK overlay writes D3DMetal's d3d12 into
+the BASE `lib/wine` in place, DXVK runs on that base, and the DXMT clone is copied from it. Left to wine's
+load order, a game that PROBES D3D12 (Unreal `LoadLibrary`s it to pick a renderer) loaded D3DMetal's d3d12
+against a non-D3DMetal `dxgi` and crashed. Disabled, the probe fails and the game falls back to D3D11, the
+same rule `ProcessRouting` applies to a routed helper.
 
 **`EnvFlags.metalBackend` (`MetalBackendChoice = .auto | .metal4 | .metal3` → `D3DM_MTL4`)** picks which
 renderer D3DMetal's **DirectX 12** path translates through. GPTK 4.0b1 shipped Metal 4 as opt-in (`=1`);
@@ -302,7 +317,16 @@ verifying `launchForUpdate` (Steam restores its own webhelper), then re-wrapped.
 ## Conventions
 - **Write `@ViewState`, never `@State`** in SwiftUI views (`Views/ViewState.swift`). From the 27.2 SDK `@State` is
   a macro whose `SwiftUIMacros` plugin ships only with Xcode, so it does not compile under the Command Line Tools.
-- Resources are read via `Bundle.module`. Absolute paths everywhere (expand `~`).
+- SiloKit's SwiftPM resources (`Sources/SiloKit/Resources/`, today only the toolbar's `steam.pdf`) ship as
+  `Silo_SiloKit.bundle` in `Contents/Resources`. **Look them up WITHOUT `Bundle.module`**: its generated
+  accessor `fatalError`s when the bundle is missing, so a packaging slip would kill the app. Use a
+  non-trapping `Bundle(url:)` lookup with a fallback, as `SteamIcon.locate` does. `build-app.sh` fails if
+  the bundle didn't ship. Absolute paths everywhere (expand `~`).
+- **The app must link against the real SDK.** SwiftPM writes the deployment target into both fields of
+  `LC_BUILD_VERSION`, and AppKit reads the `sdk` field to choose between the current design and the
+  compatibility appearance. `Scripts/platform-version.sh` supplies `-platform_version` (minos from
+  `Package.swift`, SDK from `xcrun`) to `build-app.sh` and `dev.sh`, and `build-app.sh` verifies the result
+  with `vtool`.
 - The launch builder `makePlan` is a **pure function** — no side effects, exhaustively table-tested.
 - New code ships with tests. Tests use **Swift Testing** (`import Testing`, `@Test`/`#expect`),
   which is bundled in the toolchain (no dependency).
