@@ -40,6 +40,7 @@ struct SteamGameTileView: View {
                                         url: env.logURL(forAppID: game.appID)))
         }
         Button("Wine Config…") { Task { await env.gameLibrary.openWinecfg() } }
+            .disabled(!env.gameLibrary.canLaunch)
         Button("Game Controllers…") { Task { await env.gameLibrary.openGameControllers() } }
             .disabled(!env.gameLibrary.canLaunch)
         Button("Create Desktop Shortcut") {
