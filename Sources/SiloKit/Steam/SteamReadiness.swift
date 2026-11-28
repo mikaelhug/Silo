@@ -78,10 +78,13 @@ enum SteamReadiness {
 
     // MARK: - Stale pid after a force-quit
 
-    /// Pure: `userReg` with the `ActiveProcess` pid set to zero, or nil when there's nothing to change (no
-    /// such section, no pid line, or already zero). Only that value is rewritten; every other line stays.
+    /// Pure: `userReg` with the `ActiveProcess` `pid` — and `ActiveUser`, which a killed signed-in client
+    /// also leaves behind and which would otherwise make the NEXT client read as signed in before it is — set
+    /// to zero, or nil when there's nothing to change (no such section, or both already zero). Only those
+    /// values are rewritten; every other line stays.
     static func clearingActivePid(_ userReg: String) -> String? {
         var inActiveProcess = false
+        var changed = false
         var lines = userReg.components(separatedBy: "\n")
         for i in lines.indices {
             let line = lines[i].trimmingCharacters(in: .whitespaces)
@@ -89,14 +92,15 @@ enum SteamReadiness {
                 inActiveProcess = line.contains("ActiveProcess")
                 continue
             }
-            if inActiveProcess, line.hasPrefix("\"pid\"=dword:") {
-                let hex = line.dropFirst("\"pid\"=dword:".count).trimmingCharacters(in: .whitespacesAndNewlines)
-                guard (UInt64(hex, radix: 16) ?? 0) != 0 else { return nil }
-                lines[i] = "\"pid\"=dword:00000000" + (lines[i].hasSuffix("\r") ? "\r" : "")
-                return lines.joined(separator: "\n")
+            guard inActiveProcess else { continue }
+            for key in ["\"pid\"=dword:", "\"ActiveUser\"=dword:"] where line.hasPrefix(key) {
+                let hex = line.dropFirst(key.count).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard (UInt64(hex, radix: 16) ?? 0) != 0 else { continue }
+                lines[i] = key + "00000000" + (lines[i].hasSuffix("\r") ? "\r" : "")
+                changed = true
             }
         }
-        return nil
+        return changed ? lines.joined(separator: "\n") : nil
     }
 
     /// Zero a pid left behind by a Steam that died without shutting down (a force-quit, a crash): the next

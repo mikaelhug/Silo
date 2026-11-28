@@ -297,6 +297,9 @@ public final class GameLibraryViewModel {
             // "Silo is doing nothing". Every path below replaces this message with the outcome.
             if !session.isRunning || session.isLaunching {
                 setStatus("Starting Steam for \(game.name)…", sticky: true)
+            } else if !session.isSignedIn {
+                // Up but not (yet) signed in: Play may wait briefly for the sign-in to land (it never refuses).
+                setStatus("Waiting for Steam to finish signing in…", sticky: true)
             }
             guard await session.ensureReadyForGame() else {
                 let why = session.launchError.map { ": \($0)" } ?? ""

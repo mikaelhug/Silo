@@ -23,6 +23,11 @@ public final class SteamClientSession {
     var readinessTimeout: Double = 35
     /// Hard ceiling (seconds) on the whole readiness wait, however busy Steam stays.
     var readinessCeiling: Double = 300
+    /// Ceiling (seconds) on Play's extra wait for a running client to finish signing in — shorter, since a
+    /// login screen can keep logging and the wait must never hold Play for long (it fails open).
+    var signInCeiling: Double = 60
+    /// How long (seconds) the web-helper repair waits for the bottle to go down before clearing the pid.
+    var repairBottleDownTimeout: Double = 10
     /// The last launch failure message (for the UI), cleared on a successful launch.
     public private(set) var launchError: String?
     /// The real screen's pixel geometry the client's virtual desktop is sized to (see `launchSteamProcess`).
@@ -110,9 +115,12 @@ public final class SteamClientSession {
         guard await ensureRunning() else { return false }
         guard readinessTimeout > 0, !SteamReadiness.isSignedIn(prefix: bottle.prefix) else { return true }
         if wasRunning, !steamRecentlyActive() { return true }
-        await awaitSteamReady(until: SteamReadiness.isSignedIn)
+        await awaitSteamReady(until: SteamReadiness.isSignedIn, ceiling: signInCeiling)
         return true
     }
+
+    /// Whether the bottle's Steam shows a signed-in user right now (`SteamReadiness.isSignedIn`).
+    var isSignedIn: Bool { SteamReadiness.isSignedIn(prefix: bottle.prefix) }
 
     private func steamRecentlyActive() -> Bool {
         guard let last = SteamReadiness.lastActivity(steamDir: bottle.clientDirectory) else { return false }
@@ -282,6 +290,14 @@ public final class SteamClientSession {
         // The repaired client holds the CEF files open; stop it so the wrap can move them (as in warm-up).
         await bottle.forceQuit(wine: wine)
         try? await Task.sleep(for: .seconds(warmUpForceQuitSettle))
+        // The force-quit left THAT client's pid in the registry, which the wineserver saves on its way out —
+        // the real launch's readiness wait would accept it before the new client exists. Give the server a
+        // moment to exit (bounded), then clear it (only possible once the bottle is down).
+        var waited = 0.0
+        while WineServerProbe.isLive(prefix: bottle.prefix), waited < repairBottleDownTimeout {
+            try? await Task.sleep(for: .milliseconds(250)); waited += 0.25
+        }
+        SteamReadiness.clearStalePid(prefix: bottle.prefix)
         return repaired
     }
 
@@ -311,12 +327,13 @@ public final class SteamClientSession {
     /// is already present or the wait is disabled (tests).
     /// - Returns: true if readiness was observed; false if only the failsafe ended the wait.
     @discardableResult
-    private func awaitSteamReady(until ready: @escaping @Sendable (URL) -> Bool) async -> Bool {
+    private func awaitSteamReady(until ready: @escaping @Sendable (URL) -> Bool,
+                                 ceiling: Double? = nil) async -> Bool {
         guard readinessTimeout > 0 else { return true }
         let prefix = bottle.prefix
         let steamDir = bottle.clientDirectory
         if ready(prefix) { return true }
-        let timeout = readinessTimeout, ceiling = max(readinessCeiling, readinessTimeout)
+        let timeout = readinessTimeout, ceiling = max(ceiling ?? readinessCeiling, readinessTimeout)
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let gate = ReadyGate(continuation)
             gate.watch = FileWatch(url: SteamReadiness.userReg(prefix: prefix)) {
@@ -327,14 +344,19 @@ public final class SteamClientSession {
             if ready(prefix) { gate.finish(); return }
             gate.failsafe = Task { @MainActor in
                 let tick = min(1.0, timeout / 5)      // scaled, so sub-second timeouts in tests stay quick
-                var seen = SteamReadiness.lastActivity(steamDir: steamDir)
+                // The per-tick probe reads user.reg (MBs in a used bottle) and stats Steam's logs, on a bottle
+                // that may live on a slow external volume — off the main actor; only the answer comes back.
+                let probe = { @Sendable () async -> (Bool, Date?) in
+                    await Task.detached { (ready(prefix), SteamReadiness.lastActivity(steamDir: steamDir)) }.value
+                }
+                var seen = await probe().1
                 var idle = 0.0, total = 0.0
                 while idle < timeout, total < ceiling {
                     try? await Task.sleep(for: .seconds(tick))
                     if Task.isCancelled { return }
                     total += tick
-                    if ready(prefix) { gate.finish(); return }
-                    let now = SteamReadiness.lastActivity(steamDir: steamDir)
+                    let (isReady, now) = await probe()
+                    if isReady { gate.finish(); return }
                     if now != seen { seen = now; idle = 0 } else { idle += tick }
                 }
                 gate.finish()

@@ -60,12 +60,14 @@ struct SteamReadinessTests {
         #expect(SteamReadiness.hasActivePid(reg(pid: "00001092", user: "00000000")))
     }
 
-    @Test("clearing a stale pid rewrites only that value")
+    @Test("clearing a stale pid rewrites only the pid and ActiveUser values")
     func clearingActivePid() throws {
         let original = reg(pid: "00001092", user: "0a1b2c3d")
         let cleared = try #require(SteamReadiness.clearingActivePid(original))
         #expect(!SteamReadiness.hasActivePid(cleared))
-        #expect(cleared == original.replacingOccurrences(of: "dword:00001092", with: "dword:00000000"))
+        #expect(cleared == original.replacingOccurrences(of: "dword:00001092", with: "dword:00000000")
+            .replacingOccurrences(of: "dword:0a1b2c3d", with: "dword:00000000"))   // ActiveUser goes too
+        #expect(!SteamReadiness.hasSignedInUser(cleared))
         #expect(SteamReadiness.clearingActivePid(cleared) == nil)                 // already zero → no-op
         #expect(SteamReadiness.clearingActivePid("[Software\\\\Wine]\n") == nil)  // no section → no-op
     }

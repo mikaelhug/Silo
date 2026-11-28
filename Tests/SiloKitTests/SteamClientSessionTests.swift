@@ -320,6 +320,33 @@ struct SteamClientSessionTests {
         #expect(try Data(contentsOf: dir.appendingPathComponent("steamwebhelper_orig.exe")) == repaired)
     }
 
+    @Test("the repair's force-quit leaves no stale pid behind for the real launch's readiness wait")
+    func repairClearsTheRepairClientsPid() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let old = String(repeating: "a", count: 40), new = String(repeating: "b", count: 40)
+        let (session, fake, dir, _, paths) = makeWrapped(tmp, origHash: old, libHash: new)
+        let repaired = Data("MZ\0\(new)\0".utf8)
+        let registered = LockedBox(false)
+        fake.onRun = { inv in
+            // The verifying (repair) client registers itself, then gets force-quit — leaving its pid.
+            if inv.detached, inv.arguments.first?.hasSuffix("steam.exe") == true {
+                try? repaired.write(to: dir.appendingPathComponent("steamwebhelper.exe"))
+                try? "Update complete, launching Steam...\n".write(to: paths.steamBottleLog, atomically: true,
+                                                                  encoding: .utf8)
+                let reg = "WINE REGISTRY Version 2\n\n[Software\\\\Valve\\\\Steam\\\\ActiveProcess]\n"
+                    + "\"pid\"=dword:00000110\n\"ActiveUser\"=dword:0a1b2c3d\n"
+                try? FileManager.default.createDirectory(at: paths.steamBottle, withIntermediateDirectories: true)
+                if (try? Data(reg.utf8).write(to: paths.steamBottle.appendingPathComponent("user.reg"),
+                                              options: .atomic)) != nil { registered.set(true) }
+            }
+        }
+        #expect(await session.ensureRunning())
+        #expect(fake.invocations.contains { $0.arguments.contains("taskkill") })
+        #expect(registered.value)                                           // the repair client DID register
+        #expect(!SteamReadiness.isReady(prefix: paths.steamBottle))        // cleared before the real launch
+        #expect(!SteamReadiness.isSignedIn(prefix: paths.steamBottle))
+    }
+
     @Test("a healthy wrapped webhelper launches straight away, with no repair launch")
     func healthyWebHelperNoRepair() async throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
