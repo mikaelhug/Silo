@@ -18,11 +18,19 @@ struct GameTileCard<Artwork: View, Subtitle: View, MenuItems: View>: View {
     @ViewBuilder let menuItems: () -> MenuItems
 
     @ViewState private var hovering = false
+    /// Steam's library header art (`header.jpg`) is 460×215.
+    static var headerAspect: CGFloat { 460.0 / 215.0 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            artwork()
-                .frame(maxWidth: .infinity, minHeight: 92, maxHeight: 92).clipped()
+            // Steam's header art is 460×215 with the title lettered into it; a fixed 92 pt band cropped
+            // the top and bottom off at the grid's tile widths (cutting into titles). The box keeps that
+            // aspect instead, and the artwork fills it.
+            Color.clear
+                .aspectRatio(Self.headerAspect, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .overlay { artwork() }
+                .clipped()
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(title).font(.headline).lineLimit(1)
