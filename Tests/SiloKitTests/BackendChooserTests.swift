@@ -128,4 +128,42 @@ struct BackendChooserTests {
         #expect(!d3d12.disablesD3D12(under: .dxvk))
         #expect(!unknown.disablesD3D12(under: .dxmt))    // nothing known: fail open, as before
     }
+
+    @Test("the install walk finds a d3d12 importer at any depth, and fails open when it can't tell")
+    func anyPEImportsD3D12() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let root = try tmp.makeDir("Game")
+        func pe(_ rel: String, _ imports: [String]) throws {
+            let url = root.appendingPathComponent(rel)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: url.path,
+                                           contents: PEFixture.withImports(magic: 0x20b, machine: 0x8664,
+                                                                           imports: imports))
+        }
+        try pe("Game.exe", ["kernel32.dll"])
+        try pe("bin/render.dll", ["d3d11.dll"])
+        #expect(D3DProfile.anyPEImportsD3D12(under: root) == false)          // proven clean
+
+        try pe("Game/Binaries/Win64/Game-Win64-Shipping.exe", ["d3d11.dll", "d3d12.dll"])
+        #expect(D3DProfile.anyPEImportsD3D12(under: root) == true)           // found three levels down
+
+        #expect(D3DProfile.anyPEImportsD3D12(under: root, maxPEFiles: 1) == nil)   // capped → unknown
+        #expect(D3DProfile.anyPEImportsD3D12(under: tmp.url.appendingPathComponent("absent")) == nil)
+    }
+
+    @Test("shouldDisableD3D12 needs the profile AND a clean install walk")
+    func shouldDisableD3D12() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let root = try tmp.makeDir("Game")
+        FileManager.default.createFile(atPath: root.appendingPathComponent("Game.exe").path,
+                                       contents: PEFixture.withImports(magic: 0x20b, machine: 0x8664,
+                                                                       imports: ["d3d11.dll"]))
+        let d3d11 = D3DProfile(usesD3D1x: true, usesD3D11: true)
+        #expect(LaunchOrchestrator.shouldDisableD3D12(profile: d3d11, graphics: .dxmt, installRoot: root))
+        #expect(!LaunchOrchestrator.shouldDisableD3D12(profile: d3d11, graphics: .gptk, installRoot: root))
+        #expect(!LaunchOrchestrator.shouldDisableD3D12(profile: nil, graphics: .dxvk, installRoot: root))
+        #expect(!LaunchOrchestrator.shouldDisableD3D12(
+            profile: d3d11, graphics: .dxvk, installRoot: tmp.url.appendingPathComponent("absent")))
+    }
 }

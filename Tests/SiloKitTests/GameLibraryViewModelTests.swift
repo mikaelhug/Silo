@@ -340,6 +340,35 @@ struct GameLibraryViewModelTests {
         #expect(FileManager.default.fileExists(atPath: wm.path))
     }
 
+    @Test("A DXMT launch disables d3d12 only when no PE anywhere in the install imports it")
+    func dxmtD3D12DisabledOnlyWhenProvablyUnused() async throws {
+        func dxmtOverrides(siblingImportsD3D12: Bool) async throws -> String? {
+            let tmp = try TempDir(); defer { tmp.cleanup() }
+            let (vm, fake, paths) = try makeDXMTReady(tmp)
+            try installSteam(paths)
+            // 32-bit D3D11 → Automatic picks DXMT; the profile is KNOWN (d3d11), so only the install walk decides.
+            let game = try installedGamePEImports(
+                paths, appID: 221, name: "D3D11", dir: "D3D11", machine: 0x014c, imports: ["d3d11.dll"])
+            if siblingImportsD3D12 {
+                // A launcher's real game, three levels down — outside the routing scan's reach.
+                let deep = game.installURL.appendingPathComponent("Game/Binaries/Win64")
+                try FileManager.default.createDirectory(at: deep, withIntermediateDirectories: true)
+                FileManager.default.createFile(
+                    atPath: deep.appendingPathComponent("Game-Win64-Shipping.exe").path,
+                    contents: PEFixture.withImports(magic: 0x20b, machine: 0x8664,
+                                                    imports: ["d3d11.dll", "d3d12.dll"]))
+            }
+            await vm.play(game)
+            return fake.invocations.last {
+                $0.detached && ($0.arguments.first?.hasSuffix("game.exe") ?? false)
+            }?.environment["WINEDLLOVERRIDES"]
+        }
+        let clean = DllOverrideList(parsing: try await dxmtOverrides(siblingImportsD3D12: false))
+        #expect(clean.entries.last { $0.key == "d3d12" }?.mode == "")
+        let importer = DllOverrideList(parsing: try await dxmtOverrides(siblingImportsD3D12: true))
+        #expect(importer.entries.contains { $0.key == "d3d12" } == false)   // left to load: a PE needs it
+    }
+
     @Test("Automatic routes a DirectX 9 Steam game to DXVK (native) in the shared bottle — seeds its dlls + =n")
     func autoRoutesDX9ToDXVK() async throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }

@@ -270,6 +270,7 @@ public struct LaunchOrchestrator: Sendable {
         // virtual desktop forever after a single failure, even once its saved resolution is fixed.
         let priorLog = LaunchPlan.lastLaunchSection(
             of: (try? String(contentsOf: logURL, encoding: .utf8)) ?? "")
+        let disableD3D12 = Self.shouldDisableD3D12(profile: profile, graphics: graphics, installRoot: app.installURL)
         func plan(routing: Bool) throws -> LaunchPlan {
             try Self.makePlan(
                 config: config, backend: backend, graphics: graphics, wine: launchWine,
@@ -279,12 +280,20 @@ public struct LaunchOrchestrator: Sendable {
                 desktopGeometry: desktopGeometry,
                 coResidentWithSteamClient: true,   // the shared Steam bottle — msync is mandatory here
                 routeD3D10Helpers: routing,
-                disableD3D12: profile?.disablesD3D12(under: graphics) ?? false)
+                disableD3D12: disableD3D12)
         }
         let routed = await routeD3D10Helpers(
             backend: backend, graphics: graphics, wine: launchWine, prefix: prefix,
             toolEnvironment: try plan(routing: false).environment)
         return try await spawn(try plan(routing: routed))
+    }
+
+    /// Whether this DXMT/DXVK launch disables `d3d12`: the profile must allow it AND a walk of the whole
+    /// install must prove no PE imports it (a launcher's real game exe, a deep renderer DLL). Anything
+    /// unproven fails open. See `D3DProfile.disablesD3D12(under:)`.
+    static func shouldDisableD3D12(profile: D3DProfile?, graphics: GraphicsBackend, installRoot: URL) -> Bool {
+        guard let profile, profile.disablesD3D12(under: graphics) else { return false }
+        return D3DProfile.anyPEImportsD3D12(under: installRoot) == false
     }
 
     // MARK: - Manual (non-Steam) games
@@ -304,6 +313,9 @@ public struct LaunchOrchestrator: Sendable {
         }
         try check32BitSupported(game.executablePath, graphics: graphics)
         try linkGraphics(backendConfig: backend, graphics: graphics, wine: launchWine, prefix: prefix)
+        // A manual game's install root is unknown; its exe's folder (and everything under it) is the tree.
+        let disableD3D12 = Self.shouldDisableD3D12(
+            profile: profile, graphics: graphics, installRoot: game.executablePath.deletingLastPathComponent())
         func plan(routing: Bool) throws -> LaunchPlan {
             try Self.makePlan(
                 config: game.gameConfig, backend: backend, graphics: graphics, wine: launchWine,
@@ -312,7 +324,7 @@ public struct LaunchOrchestrator: Sendable {
                 // Its OWN isolated prefix — no Steam client, no shared wineserver, so the Sync picker stands.
                 coResidentWithSteamClient: false,
                 routeD3D10Helpers: routing,
-                disableD3D12: profile?.disablesD3D12(under: graphics) ?? false)
+                disableD3D12: disableD3D12)
         }
         // A standalone Rockstar Games Launcher install is a manual game too — same routing.
         let routed = await routeD3D10Helpers(

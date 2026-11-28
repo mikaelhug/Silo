@@ -50,22 +50,45 @@ public struct D3DProfile: Sendable, Equatable {
     /// No Direct3D reference found anywhere. Means **unknown**, NOT "no Direct3D": a game can load D3D
     /// dynamically via `LoadLibrary`, or hide it behind a packed/protected binary. Every consumer treats
     /// this as "don't rule anything out" (fail-open), except the DX9-first route which needs positive proof.
-    /// Whether a DXMT or DXVK launch of this game should DISABLE `d3d12`/`d3d12core` (2026-11-28).
+    public var isUnknown: Bool {
+        !usesD3D8 && !usesD3D9 && !usesD3D1x && !usesD3D12 && !usesVulkan && !usesOpenGL
+    }
+
+    /// Whether this game's profile allows a DXMT or DXVK launch to DISABLE `d3d12`/`d3d12core` — the
+    /// precondition; the launch also needs `anyPEImportsD3D12(under:)` to prove the whole install clean.
     ///
     /// The GPTK overlay writes D3DMetal's `d3d12` into the BASE runtime's `lib/wine` in place; DXVK runs on
     /// that base and the DXMT clone is copied from it, and neither backend's set names `d3d12`. A game that
     /// PROBES D3D12 at run time (Unreal and others `LoadLibrary` it to pick a renderer) then loads D3DMetal's
     /// d3d12 against a non-D3DMetal `dxgi` and crashes. Disabled, the probe fails and the game uses D3D11.
     ///
-    /// Only when the scan proves the game does NOT hard-import d3d12: a PE that imports it would fail to
-    /// load at all with it disabled. An `isUnknown` profile (packed exe, everything dynamic) fails open —
-    /// left as before.
+    /// Never when a PE hard-imports d3d12 (it would fail to load at all). The routing scan only covers the
+    /// resolved exe and nearby DLLs (depth- and file-capped), so it can't prove absence on its own: a launcher
+    /// stub's real game exe, or a deeper renderer DLL, is outside it. An `isUnknown` profile fails open.
     public func disablesD3D12(under backend: GraphicsBackend) -> Bool {
         backend != .gptk && !usesD3D12 && !isUnknown
     }
 
-    public var isUnknown: Bool {
-        !usesD3D8 && !usesD3D9 && !usesD3D1x && !usesD3D12 && !usesVulkan && !usesOpenGL
+    /// Whether ANY PE (`.exe`/`.dll`) under `root`, at any depth, imports `d3d12`/`d3d12core` (statically or
+    /// delay-loaded). nil when that can't be answered — `root` unreadable, or the walk passed its caps — so
+    /// the caller must fail open (leave d3d12 alone). Synchronous file I/O: call it off the main actor.
+    public static func anyPEImportsD3D12(under root: URL, maxPEFiles: Int = 4096, maxEntries: Int = 200_000,
+                                         fileManager: FileManager = .default) -> Bool? {
+        guard let walker = fileManager.enumerator(
+            at: root, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles])
+        else { return nil }
+        var entries = 0, pes = 0
+        for case let url as URL in walker {
+            entries += 1
+            guard entries <= maxEntries else { return nil }
+            let ext = url.pathExtension.lowercased()
+            guard ext == "exe" || ext == "dll",
+                  (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            pes += 1
+            guard pes <= maxPEFiles else { return nil }
+            if !WindowsExecutable.importedDLLs(of: url).isDisjoint(with: d3d12Names) { return true }
+        }
+        return entries > 0 ? false : nil   // an empty/missing tree proves nothing
     }
 
     /// An OpenGL game with no Direct3D at all. Runs on Wine's own GL → macOS OpenGL, which Apple caps at the

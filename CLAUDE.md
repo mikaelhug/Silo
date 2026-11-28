@@ -241,12 +241,15 @@ exist, so no fakedll placeholder is ever created for either name and the `=b` ov
 bind** (the same trap `installDXMTPrefixLoaders` documents for `winemetal`; CrossOver's bottles carry 1 KB
 stubs for both). Because those files then persist in the SHARED prefix, the coherence rule extends to them:
 GPTK claims `nvapi64,nvngx=b`, DXMT and DXVK **disable** them (`=`). GPTK is 64-bit only, so `system32` only.
-**DXMT/DXVK disable `d3d12,d3d12core` PER GAME** (`D3DProfile.disablesD3D12(under:)` → `makePlan`'s
+**DXMT/DXVK disable `d3d12,d3d12core` PER GAME** (`LaunchOrchestrator.shouldDisableD3D12` → `makePlan`'s
 `disableD3D12`, 2026-11-28). The GPTK overlay writes D3DMetal's `d3d12`/`d3d12core` into the BASE `lib/wine`
 in place; DXVK runs on that base and the DXMT clone is copied from it, and neither set names `d3d12`. So a
 game that PROBES D3D12 (Unreal `LoadLibrary`s it to pick a renderer) loaded D3DMetal's d3d12 against a
-non-D3DMetal `dxgi` and crashed. It is disabled ONLY when the launch's `D3DProfile` proves no scanned PE
-hard-imports d3d12; a hard importer would then fail to load at all, and an `isUnknown` profile fails open.
+non-D3DMetal `dxgi` and crashed. It is disabled ONLY when the profile allows it (`disablesD3D12(under:)`:
+known, no d3d12 import) AND `D3DProfile.anyPEImportsD3D12(under:)` walks the WHOLE install (any depth, every
+`.exe`/`.dll`) and proves nothing imports it. The routing scan alone can't prove absence: it is depth- and
+file-capped, and a launcher stub's real game exe is outside it. A hard importer would fail to load at all,
+so anything unproven (capped walk, unreadable tree, `isUnknown` profile) fails open.
 GPTK never disables it, and a user's `WINEDLLOVERRIDES` still wins per module. ⚠️ Not yet verified
 on-device with a D3D12-probing title.
 
