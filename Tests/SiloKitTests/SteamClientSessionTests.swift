@@ -399,7 +399,7 @@ struct SteamClientSessionTests {
         let tmp = try TempDir(); defer { tmp.cleanup() }
         let (session, paths) = make(tmp)
         try replaceUserReg(paths, pid: 0)
-        session.readinessTimeout = 3                // idle failsafe; ticks every 0.6 s
+        session.readinessTimeout = 20               // idle failsafe; ticks every second
 
         let clock = ContinuousClock()
         let start = clock.now
@@ -411,7 +411,7 @@ struct SteamClientSessionTests {
         let running = await task.value
 
         #expect(running)
-        #expect(clock.now - start < .seconds(2.5))  // well under the 3 s failsafe
+        #expect(clock.now - start < .seconds(10))   // well under the 20 s failsafe (a watch alone waits it out)
     }
 
     @Test("the failsafe counts IDLE time: a Steam still writing its logs is waited out")
@@ -449,8 +449,9 @@ struct SteamClientSessionTests {
         try FileManager.default.createDirectory(at: log.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         try Data().write(to: log)
+        // Steam stays busy for up to a minute, far past the 0.5 s idle window: only the ceiling can end this.
         let busy = Task {
-            for i in 0..<40 {
+            for i in 0..<600 where !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(100))
                 try? FileManager.default.setAttributes(
                     [.modificationDate: Date().addingTimeInterval(Double(i))], ofItemAtPath: log.path)
@@ -460,7 +461,9 @@ struct SteamClientSessionTests {
         let clock = ContinuousClock()
         let start = clock.now
         #expect(await session.ensureRunning() == false)
-        #expect(clock.now - start < .seconds(3))
+        // A wall-clock 0.6 s ceiling ends it within a few seconds even on a loaded runner; without one it
+        // would run the minute out. The bound is generous on purpose (a CI runner took 4 s for a tick count).
+        #expect(clock.now - start < .seconds(20))
     }
 
     @Test("Play never refuses on the inferred sign-in signal: a settled, unsigned client launches at once")
@@ -470,12 +473,12 @@ struct SteamClientSessionTests {
         let removeSocket = try makeWineServerSocket(for: paths.steamBottle)
         defer { removeSocket() }
         try replaceUserReg(paths, pid: 0x1234)      // running, no ActiveUser (login screen, or never written)
-        session.readinessTimeout = 10               // a wait would be obvious
+        session.readinessTimeout = 30               // a wait would be obvious
         #expect(session.isRunning)
         let clock = ContinuousClock()
         let start = clock.now
         #expect(await session.ensureReadyForGame())
-        #expect(clock.now - start < .seconds(2))    // nothing visibly signing in → no wait (as before 0.6)
+        #expect(clock.now - start < .seconds(10))   // nothing visibly signing in → no wait (as before 0.6)
     }
 
     @Test("Play waits while Steam is visibly signing in, and goes as soon as it's signed in")
@@ -489,7 +492,7 @@ struct SteamClientSessionTests {
         try FileManager.default.createDirectory(at: log.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         try Data("signing in".utf8).write(to: log)  // Steam touched its files just now
-        session.readinessTimeout = 10
+        session.readinessTimeout = 30
 
         let task = Task { await session.ensureReadyForGame() }
         try await Task.sleep(for: .milliseconds(300))
@@ -497,7 +500,7 @@ struct SteamClientSessionTests {
         let clock = ContinuousClock()
         let start = clock.now
         #expect(await task.value)
-        #expect(clock.now - start < .seconds(5))    // resolved by the sign-in, not the 10 s failsafe
+        #expect(clock.now - start < .seconds(15))   // resolved by the sign-in, not the 30 s failsafe
     }
 
     @Test("a sign-in that never completes ends on the failsafe and still launches")

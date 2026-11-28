@@ -350,11 +350,13 @@ public final class SteamClientSession {
                     await Task.detached { (ready(prefix), SteamReadiness.lastActivity(steamDir: steamDir)) }.value
                 }
                 var seen = await probe().1
-                var idle = 0.0, total = 0.0
-                while idle < timeout, total < ceiling {
+                // The ceiling is WALL-CLOCK time: counting ticks stretched it under load (each tick's sleep and
+                // probe hop can take far longer than `tick`), so a "300 s" ceiling could run much longer.
+                let deadline = ContinuousClock.now + .seconds(ceiling)
+                var idle = 0.0
+                while idle < timeout, ContinuousClock.now < deadline {
                     try? await Task.sleep(for: .seconds(tick))
                     if Task.isCancelled { return }
-                    total += tick
                     let (isReady, now) = await probe()
                     if isReady { gate.finish(); return }
                     if now != seen { seen = now; idle = 0 } else { idle += tick }
